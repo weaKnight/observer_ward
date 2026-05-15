@@ -1,3 +1,4 @@
+use crate::api_fingerprint;
 use crate::cli::{ObserverWardConfig, UnixSocketAddr};
 use crate::helper::Helper;
 use crate::runner::ObserverWardRunner;
@@ -16,15 +17,15 @@ use std::sync::RwLock;
 use crate::worker::AsynqClient;
 
 #[derive(Clone, Debug)]
-struct TokenAuth {
-  token: Option<String>,
+pub(crate) struct TokenAuth {
+  pub(crate) token: Option<String>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct APIFingerprintResult {
   pub results: Vec<FingerprintResult>,
 }
 
-fn validator(token_auth: web::Data<TokenAuth>, credentials: BearerAuth) -> bool {
+pub(crate) fn validator(token_auth: web::Data<TokenAuth>, credentials: BearerAuth) -> bool {
   if let Some(token) = &token_auth.token {
     token == credentials.token()
   } else {
@@ -124,7 +125,11 @@ pub async fn api_server(
   config: ObserverWardConfig,
   asynq_client: Option<AsynqClient>,
 ) -> std::io::Result<()> {
-  let templates = config.templates();
+  if let Err(e) = api_fingerprint::ensure_custom_dir(&config.config_dir) {
+    error!("custom fingerprints dir init failed: {e}");
+  }
+  let mut templates = config.templates();
+  templates.extend(api_fingerprint::load_custom_templates(&config.config_dir));
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
   let cl = cluster_templates(&templates);
   info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());
@@ -140,12 +145,19 @@ pub async fn api_server(
       .wrap(middleware::Logger::default())
       .app_data(token_auth.clone())
       .app_data(web_config.clone())
-      .app_data(web::JsonConfig::default().limit(40960))
+      .app_data(web::JsonConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
       .app_data(asynq_client_data.clone())
       .service(what_web_api)
       .service(get_config_api)
       .service(set_config_api)
+      .service(api_fingerprint::list_fingerprints)
+      .service(api_fingerprint::get_fingerprint)
+      .service(api_fingerprint::create_fingerprint)
+      .service(api_fingerprint::update_fingerprint)
+      .service(api_fingerprint::delete_fingerprint)
+      .service(api_fingerprint::reload_fingerprints)
+      .service(api_fingerprint::nuclei_scan)
   });
   let (http_server, url) = match &listening_address {
     #[cfg(unix)]
@@ -167,7 +179,11 @@ pub async fn api_server(
   listening_address: &UnixSocketAddr,
   config: ObserverWardConfig,
 ) -> std::io::Result<()> {
-  let templates = config.templates();
+  if let Err(e) = api_fingerprint::ensure_custom_dir(&config.config_dir) {
+    error!("custom fingerprints dir init failed: {e}");
+  }
+  let mut templates = config.templates();
+  templates.extend(api_fingerprint::load_custom_templates(&config.config_dir));
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
   let cl = cluster_templates(&templates);
   info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());
@@ -182,11 +198,18 @@ pub async fn api_server(
       .wrap(middleware::Logger::default())
       .app_data(token_auth.clone())
       .app_data(web_config.clone())
-      .app_data(web::JsonConfig::default().limit(40960))
+      .app_data(web::JsonConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
       .service(what_web_api)
       .service(get_config_api)
       .service(set_config_api)
+      .service(api_fingerprint::list_fingerprints)
+      .service(api_fingerprint::get_fingerprint)
+      .service(api_fingerprint::create_fingerprint)
+      .service(api_fingerprint::update_fingerprint)
+      .service(api_fingerprint::delete_fingerprint)
+      .service(api_fingerprint::reload_fingerprints)
+      .service(api_fingerprint::nuclei_scan)
   });
   let (http_server, url) = match &listening_address {
     #[cfg(unix)]

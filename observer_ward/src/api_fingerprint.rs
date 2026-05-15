@@ -1,0 +1,813 @@
+//! Fingerprint management endpoints and nuclei-targeted scanning.
+//!
+//! Custom fingerprints are persisted as individual YAML files under
+//! `<config_dir>/custom_fingerprints/<id>.yaml`. Built-in fingerprints loaded
+//! from the bundled JSON files remain read-only.
+
+use crate::api::{TokenAuth, validator};
+use crate::cli::ObserverWardConfig;
+use crate::nuclei::{NucleiRunner, gen_nuclei_tags};
+use crate::runner::ObserverWardRunner;
+use crate::{FingerprintResult, parse_yaml};
+use actix_web::{HttpResponse, Responder, delete, get, post, put, web};
+use actix_web_httpauth::extractors::bearer::BearerAuth;
+use engine::execute::ClusterType;
+use engine::results::NameNuclei;
+use engine::slinger::http::uri::Uri;
+use engine::template::Template;
+use engine::template::cluster::cluster_templates;
+use log::{info, warn};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::{Arc, RwLock};
+
+#[cfg(feature = "asynq_task")]
+use crate::worker::AsynqClient;
+
+pub const CUSTOM_DIR_NAME: &str = "custom_fingerprints";
+const DEFAULT_PAGE_SIZE: usize = 50;
+const MAX_PAGE_SIZE: usize = 200;
+
+/// Returns the directory that holds user-managed fingerprint YAML files,
+/// creating it if missing.
+pub fn ensure_custom_dir(config_dir: &Path) -> std::io::Result<PathBuf> {
+  let dir = config_dir.join(CUSTOM_DIR_NAME);
+  if !dir.exists() {
+    fs::create_dir_all(&dir)?;
+  }
+  Ok(dir)
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+  if id.is_empty() || id.len() > 128 {
+    return Err("id must be 1..=128 characters".into());
+  }
+  if !id
+    .chars()
+    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ':')
+  {
+    return Err("id may only contain [A-Za-z0-9_.:-]".into());
+  }
+  if id.contains("..") || id.starts_with('.') {
+    return Err("id must not contain '..' or leading '.'".into());
+  }
+  Ok(())
+}
+
+fn id_to_filename(id: &str) -> String {
+  format!("{}.yaml", id.replace(':', "_"))
+}
+
+fn custom_path(config_dir: &Path, id: &str) -> Result<PathBuf, String> {
+  validate_id(id)?;
+  Ok(
+    ensure_custom_dir(config_dir)
+      .map_err(|e| format!("custom dir: {e}"))?
+      .join(id_to_filename(id)),
+  )
+}
+
+/// Loads every fingerprint stored under the custom directory.
+pub fn load_custom_templates(config_dir: &Path) -> Vec<Template> {
+  let dir = match ensure_custom_dir(config_dir) {
+    Ok(d) => d,
+    Err(err) => {
+      warn!("custom fingerprints dir unavailable: {err}");
+      return Vec::new();
+    }
+  };
+  let entries = match fs::read_dir(&dir) {
+    Ok(e) => e,
+    Err(err) => {
+      warn!("read custom dir failed: {err}");
+      return Vec::new();
+    }
+  };
+  let mut out = Vec::new();
+  for entry in entries.flatten() {
+    let path = entry.path();
+    let ext = path
+      .extension()
+      .and_then(|x| x.to_str())
+      .unwrap_or_default();
+    if ext != "yaml" && ext != "yml" {
+      continue;
+    }
+    match parse_yaml(&path) {
+      Ok(t) => out.push(t),
+      Err(err) => warn!("skip {}: {err}", path.display()),
+    }
+  }
+  out
+}
+
+fn all_templates(config: &ObserverWardConfig) -> Vec<Template> {
+  let mut t = config.templates();
+  t.extend(load_custom_templates(&config.config_dir));
+  t
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FingerprintSource {
+  Builtin,
+  Custom,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FingerprintBrief {
+  pub id: String,
+  pub name: String,
+  pub author: Vec<String>,
+  pub tags: Vec<String>,
+  pub severity: String,
+  pub description: Option<String>,
+  pub source: FingerprintSource,
+}
+
+impl From<(&Template, FingerprintSource)> for FingerprintBrief {
+  fn from((t, source): (&Template, FingerprintSource)) -> Self {
+    Self {
+      id: t.id.clone(),
+      name: t.info.name.clone(),
+      author: t.info.author.clone(),
+      tags: t.info.tags.clone(),
+      severity: serde_json::to_value(&t.info.severity)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".into()),
+      description: t.info.description.clone(),
+      source,
+    }
+  }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PaginatedFingerprints {
+  pub total: usize,
+  pub page: usize,
+  pub size: usize,
+  pub items: Vec<FingerprintBrief>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+  pub name: Option<String>,
+  pub tag: Option<String>,
+  pub severity: Option<String>,
+  pub source: Option<FingerprintSource>,
+  pub page: Option<usize>,
+  pub size: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FingerprintDetail {
+  pub source: FingerprintSource,
+  #[serde(flatten)]
+  pub template: Template,
+}
+
+#[derive(Debug, Serialize)]
+struct ApiError {
+  message: String,
+}
+
+fn err_json(status: actix_web::http::StatusCode, message: impl Into<String>) -> HttpResponse {
+  HttpResponse::build(status).json(ApiError {
+    message: message.into(),
+  })
+}
+
+fn collect_with_source(
+  config: &ObserverWardConfig,
+) -> (Vec<(Template, FingerprintSource)>, HashSet<String>) {
+  let custom = load_custom_templates(&config.config_dir);
+  let custom_ids: HashSet<String> = custom.iter().map(|t| t.id.clone()).collect();
+  let mut all: Vec<(Template, FingerprintSource)> = config
+    .templates()
+    .into_iter()
+    .map(|t| {
+      let src = if custom_ids.contains(&t.id) {
+        FingerprintSource::Custom
+      } else {
+        FingerprintSource::Builtin
+      };
+      (t, src)
+    })
+    .collect();
+  let known: HashSet<String> = all.iter().map(|(t, _)| t.id.clone()).collect();
+  for t in custom {
+    if !known.contains(&t.id) {
+      all.push((t, FingerprintSource::Custom));
+    }
+  }
+  (all, custom_ids)
+}
+
+fn rebuild_cluster(
+  config: &ObserverWardConfig,
+  cl: &web::Data<RwLock<ClusterType>>,
+) -> Result<usize, String> {
+  let templates = all_templates(config);
+  let new_cl = cluster_templates(&templates);
+  let count = new_cl.count();
+  match cl.write() {
+    Ok(mut guard) => {
+      *guard = new_cl;
+      Ok(count)
+    }
+    Err(_) => Err("cluster lock poisoned".into()),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// CRUD endpoints
+// ---------------------------------------------------------------------------
+
+#[get("/v1/fingerprints")]
+pub async fn list_fingerprints(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  query: web::Query<ListQuery>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let q = query.into_inner();
+  let (all, _) = collect_with_source(cli_config.get_ref());
+  let needle = q.name.as_deref().map(str::to_ascii_lowercase);
+  let filtered: Vec<FingerprintBrief> = all
+    .iter()
+    .filter(|(t, source)| {
+      if let Some(s) = &q.source
+        && s != source
+      {
+        return false;
+      }
+      if let Some(name) = &needle {
+        let id_l = t.id.to_ascii_lowercase();
+        let name_l = t.info.name.to_ascii_lowercase();
+        if !id_l.contains(name) && !name_l.contains(name) {
+          return false;
+        }
+      }
+      if let Some(tag) = &q.tag
+        && !t.info.tags.iter().any(|x| x == tag)
+      {
+        return false;
+      }
+      if let Some(sev) = &q.severity {
+        let actual = serde_json::to_value(&t.info.severity)
+          .ok()
+          .and_then(|v| v.as_str().map(str::to_string))
+          .unwrap_or_default();
+        if actual != *sev {
+          return false;
+        }
+      }
+      true
+    })
+    .map(|(t, s)| FingerprintBrief::from((t, *s)))
+    .collect();
+  let total = filtered.len();
+  let size = q.size.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+  let page = q.page.unwrap_or(1).max(1);
+  let start = (page - 1) * size;
+  let items: Vec<FingerprintBrief> = filtered.into_iter().skip(start).take(size).collect();
+  HttpResponse::Ok().json(PaginatedFingerprints {
+    total,
+    page,
+    size,
+    items,
+  })
+}
+
+#[get("/v1/fingerprints/{id}")]
+pub async fn get_fingerprint(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  path: web::Path<String>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let id = path.into_inner();
+  if let Err(err) = validate_id(&id) {
+    return err_json(actix_web::http::StatusCode::BAD_REQUEST, err);
+  }
+  let (all, _) = collect_with_source(cli_config.get_ref());
+  match all.into_iter().find(|(t, _)| t.id == id) {
+    Some((template, source)) => HttpResponse::Ok().json(FingerprintDetail { source, template }),
+    None => err_json(
+      actix_web::http::StatusCode::NOT_FOUND,
+      "fingerprint not found",
+    ),
+  }
+}
+
+fn write_custom_template(
+  config: &ObserverWardConfig,
+  template: &mut Template,
+  expected_id: Option<&str>,
+) -> Result<PathBuf, HttpResponse> {
+  if let Some(eid) = expected_id
+    && eid != template.id
+  {
+    return Err(err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      "path id does not match body id",
+    ));
+  }
+  if let Err(err) = validate_id(&template.id) {
+    return Err(err_json(actix_web::http::StatusCode::BAD_REQUEST, err));
+  }
+  if let Err(err) = template.compile() {
+    return Err(err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      format!("invalid template: {err}"),
+    ));
+  }
+  let path = custom_path(&config.config_dir, &template.id)
+    .map_err(|e| err_json(actix_web::http::StatusCode::BAD_REQUEST, e))?;
+  let yaml = serde_yaml::to_string(template).map_err(|e| {
+    err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      format!("serialize yaml: {e}"),
+    )
+  })?;
+  fs::write(&path, yaml).map_err(|e| {
+    err_json(
+      actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+      format!("write file: {e}"),
+    )
+  })?;
+  Ok(path)
+}
+
+#[post("/v1/fingerprints")]
+pub async fn create_fingerprint(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  body: web::Json<Template>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let mut template = body.into_inner();
+  let (existing, _) = collect_with_source(cli_config.get_ref());
+  if existing.iter().any(|(t, _)| t.id == template.id) {
+    return err_json(
+      actix_web::http::StatusCode::CONFLICT,
+      format!("fingerprint '{}' already exists", template.id),
+    );
+  }
+  let path = match write_custom_template(cli_config.get_ref(), &mut template, None) {
+    Ok(p) => p,
+    Err(resp) => return resp,
+  };
+  match rebuild_cluster(cli_config.get_ref(), &cl) {
+    Ok(count) => {
+      info!(
+        "custom fingerprint added: {} -> {}",
+        template.id,
+        path.display()
+      );
+      HttpResponse::Created().json(serde_json::json!({
+        "id": template.id,
+        "path": path.to_string_lossy(),
+        "optimized_probes": count,
+      }))
+    }
+    Err(e) => err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+  }
+}
+
+#[put("/v1/fingerprints/{id}")]
+pub async fn update_fingerprint(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  path: web::Path<String>,
+  body: web::Json<Template>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let id = path.into_inner();
+  if let Err(err) = validate_id(&id) {
+    return err_json(actix_web::http::StatusCode::BAD_REQUEST, err);
+  }
+  let mut template = body.into_inner();
+  let (existing, custom_ids) = collect_with_source(cli_config.get_ref());
+  let exists_builtin = existing
+    .iter()
+    .any(|(t, s)| t.id == id && *s == FingerprintSource::Builtin);
+  if exists_builtin && !custom_ids.contains(&id) {
+    return err_json(
+      actix_web::http::StatusCode::FORBIDDEN,
+      "built-in fingerprints are read-only",
+    );
+  }
+  let stored_path = match write_custom_template(cli_config.get_ref(), &mut template, Some(&id)) {
+    Ok(p) => p,
+    Err(resp) => return resp,
+  };
+  match rebuild_cluster(cli_config.get_ref(), &cl) {
+    Ok(count) => {
+      info!(
+        "custom fingerprint updated: {id} -> {}",
+        stored_path.display()
+      );
+      HttpResponse::Ok().json(serde_json::json!({
+        "id": id,
+        "path": stored_path.to_string_lossy(),
+        "optimized_probes": count,
+      }))
+    }
+    Err(e) => err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+  }
+}
+
+#[delete("/v1/fingerprints/{id}")]
+pub async fn delete_fingerprint(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  path: web::Path<String>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let id = path.into_inner();
+  let file = match custom_path(&cli_config.config_dir, &id) {
+    Ok(p) => p,
+    Err(e) => return err_json(actix_web::http::StatusCode::BAD_REQUEST, e),
+  };
+  if !file.exists() {
+    return err_json(
+      actix_web::http::StatusCode::NOT_FOUND,
+      "no custom fingerprint with that id",
+    );
+  }
+  if let Err(e) = fs::remove_file(&file) {
+    return err_json(
+      actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+      format!("delete file: {e}"),
+    );
+  }
+  match rebuild_cluster(cli_config.get_ref(), &cl) {
+    Ok(count) => {
+      info!("custom fingerprint deleted: {id}");
+      HttpResponse::Ok().json(serde_json::json!({
+        "id": id,
+        "optimized_probes": count,
+      }))
+    }
+    Err(e) => err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+  }
+}
+
+#[post("/v1/fingerprints/reload")]
+pub async fn reload_fingerprints(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  match rebuild_cluster(cli_config.get_ref(), &cl) {
+    Ok(count) => HttpResponse::Ok().json(serde_json::json!({"optimized_probes": count})),
+    Err(e) => err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Nuclei-targeted scan
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct NucleiScanRequest {
+  pub targets: Vec<String>,
+  #[serde(default)]
+  pub fingerprint_ids: Vec<String>,
+  #[serde(default)]
+  pub fingerprint_names: Vec<String>,
+  #[serde(default)]
+  pub extra_tags: Vec<String>,
+  #[serde(default)]
+  pub nuclei_args: Vec<String>,
+  #[serde(default)]
+  pub auto_detect: bool,
+  #[serde(default)]
+  pub plugins: Vec<PathBuf>,
+}
+
+#[derive(Serialize)]
+pub struct NucleiScanResponse {
+  pub targets: Vec<String>,
+  pub matched_fingerprints: Vec<String>,
+  pub fingerprint_results: Vec<FingerprintResult>,
+  pub nuclei: Vec<NameNuclei>,
+}
+
+fn templates_for_request(
+  config: &ObserverWardConfig,
+  ids: &[String],
+  names: &[String],
+) -> Vec<Template> {
+  if ids.is_empty() && names.is_empty() {
+    return Vec::new();
+  }
+  let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+  let name_set: HashSet<&str> = names.iter().map(String::as_str).collect();
+  all_templates(config)
+    .into_iter()
+    .filter(|t| id_set.contains(t.id.as_str()) || name_set.contains(t.info.name.as_str()))
+    .collect()
+}
+
+fn templates_by_match_names(
+  config: &ObserverWardConfig,
+  matched: &HashSet<String>,
+) -> Vec<Template> {
+  if matched.is_empty() {
+    return Vec::new();
+  }
+  all_templates(config)
+    .into_iter()
+    .filter(|t| matched.contains(&t.id) || matched.contains(&t.info.name))
+    .collect()
+}
+
+fn nuclei_runners(
+  templates: &[Template],
+  targets: &HashSet<String>,
+  extra_tags: &[String],
+  plugins: &[PathBuf],
+) -> Vec<NucleiRunner> {
+  let mut buckets: HashMap<String, NucleiRunner> = HashMap::new();
+  for t in templates {
+    let product = if t.info.tags.is_empty() {
+      t.info.name.clone()
+    } else {
+      t.info.tags[0].clone()
+    };
+    let mut tags = t.info.tags.clone();
+    tags.extend_from_slice(extra_tags);
+    let mut conditions = gen_nuclei_tags(&product, &tags);
+    let runner = buckets
+      .entry(t.info.name.clone())
+      .or_insert_with(|| NucleiRunner::new(t.info.name.clone()));
+    runner.condition.append(&mut conditions);
+    runner.targets.extend(targets.iter().cloned());
+    for p in plugins {
+      runner.plugins.insert(p.clone());
+    }
+  }
+  for runner in buckets.values_mut() {
+    let mut seen = HashSet::new();
+    runner.condition.retain(|c| seen.insert(c.clone()));
+  }
+  buckets.into_values().collect()
+}
+
+#[post("/v1/scan/nuclei")]
+pub async fn nuclei_scan(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  #[cfg(feature = "asynq_task")] asynq_client: web::Data<Option<AsynqClient>>,
+  body: web::Json<NucleiScanRequest>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let req = body.into_inner();
+  if req.targets.is_empty() {
+    return err_json(actix_web::http::StatusCode::BAD_REQUEST, "targets is empty");
+  }
+  if !crate::cli::has_nuclei_app() {
+    return err_json(
+      actix_web::http::StatusCode::SERVICE_UNAVAILABLE,
+      "nuclei binary not found in PATH",
+    );
+  }
+  let target_set: HashSet<String> = req
+    .targets
+    .iter()
+    .filter_map(|t| Uri::from_str(t.trim()).ok().map(|_| t.clone()))
+    .collect();
+  if target_set.is_empty() {
+    return err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      "no valid target URI provided",
+    );
+  }
+
+  let mut matched_names: HashSet<String> = HashSet::new();
+  let mut fingerprint_results: Vec<FingerprintResult> = Vec::new();
+
+  let cli_cfg_ref = cli_config.get_ref().clone();
+  let mut scan_config = cli_cfg_ref.clone();
+  scan_config.target = req.targets.clone();
+  if !req.nuclei_args.is_empty() {
+    scan_config.nuclei_args = req.nuclei_args.clone();
+  }
+
+  if req.auto_detect {
+    let snapshot = {
+      let guard = match cl.read() {
+        Ok(g) => g,
+        Err(_) => {
+          return err_json(
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "cluster lock poisoned",
+          );
+        }
+      };
+      guard.deref().clone()
+    };
+    #[cfg(feature = "asynq_task")]
+    let runner = ObserverWardRunner::new(
+      scan_config.clone(),
+      snapshot,
+      asynq_client.get_ref().clone(),
+    );
+    #[cfg(not(feature = "asynq_task"))]
+    let runner = ObserverWardRunner::new(scan_config.clone(), snapshot);
+    fingerprint_results = runner.run_and_collect().await;
+    for fr in &fingerprint_results {
+      for entry in &fr.matched {
+        for name in entry.result.names().iter() {
+          matched_names.insert(name.clone());
+        }
+        for ev in entry.result.fingerprint() {
+          for mr in ev.matcher_result() {
+            matched_names.insert(mr.template.clone());
+            matched_names.insert(mr.info.name.clone());
+          }
+        }
+      }
+    }
+  }
+
+  let mut selected =
+    templates_for_request(&cli_cfg_ref, &req.fingerprint_ids, &req.fingerprint_names);
+  if req.auto_detect {
+    selected.extend(templates_by_match_names(&cli_cfg_ref, &matched_names));
+  }
+  selected.sort_by(|a, b| a.id.cmp(&b.id));
+  selected.dedup_by(|a, b| a.id == b.id);
+
+  if selected.is_empty() && req.extra_tags.is_empty() && req.plugins.is_empty() {
+    return err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      "no matching fingerprints and no extra_tags/plugins provided",
+    );
+  }
+
+  let runners = if selected.is_empty() {
+    let mut r = NucleiRunner::new("custom".into());
+    r.targets = target_set.clone();
+    r.condition = gen_nuclei_tags("custom", &req.extra_tags);
+    for p in &req.plugins {
+      r.plugins.insert(p.clone());
+    }
+    vec![r]
+  } else {
+    nuclei_runners(&selected, &target_set, &req.extra_tags, &req.plugins)
+  };
+
+  let scan_config_arc = Arc::new(scan_config);
+  let nuclei_results = match tokio::task::spawn_blocking(move || {
+    runners
+      .into_iter()
+      .map(|r| r.run(scan_config_arc.as_ref()))
+      .collect::<Vec<_>>()
+  })
+  .await
+  {
+    Ok(v) => v,
+    Err(e) => {
+      return err_json(
+        actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+        format!("nuclei task: {e}"),
+      );
+    }
+  };
+
+  let mut matched_fingerprints: Vec<String> = selected.iter().map(|t| t.id.clone()).collect();
+  matched_fingerprints.sort();
+  matched_fingerprints.dedup();
+
+  HttpResponse::Ok().json(NucleiScanResponse {
+    targets: req.targets,
+    matched_fingerprints,
+    fingerprint_results,
+    nuclei: nuclei_results,
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use engine::info::Info;
+  use engine::request::Requests;
+  use std::sync::Arc;
+
+  fn fake_template(id: &str, name: &str, tags: &[&str]) -> Template {
+    Template {
+      id: id.into(),
+      info: Arc::new(Info {
+        name: name.into(),
+        author: vec!["tester".into()],
+        tags: tags.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+      }),
+      flow: None,
+      requests: Arc::new(Requests::default()),
+      self_contained: false,
+      stop_at_first_match: false,
+      variables: Default::default(),
+    }
+  }
+
+  #[test]
+  fn id_validation_accepts_typical_template_ids() {
+    assert!(validate_id("wordpress").is_ok());
+    assert!(validate_id("cve-2024-1234").is_ok());
+    assert!(validate_id("apache_tomcat:1.0").is_ok());
+  }
+
+  #[test]
+  fn id_validation_rejects_path_traversal() {
+    assert!(validate_id("../etc/passwd").is_err());
+    assert!(validate_id("a/b").is_err());
+    assert!(validate_id(".hidden").is_err());
+    assert!(validate_id("").is_err());
+  }
+
+  #[test]
+  fn filename_replaces_colon() {
+    assert_eq!(id_to_filename("apache:tomcat"), "apache_tomcat.yaml");
+  }
+
+  #[test]
+  fn load_custom_templates_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path();
+    let target = ensure_custom_dir(config_dir).unwrap();
+    let template = fake_template("demo-product", "Demo Product", &["cms", "demo"]);
+    let yaml = serde_yaml::to_string(&template).unwrap();
+    std::fs::write(target.join("demo-product.yaml"), yaml).unwrap();
+    let loaded = load_custom_templates(config_dir);
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].id, "demo-product");
+    assert_eq!(
+      loaded[0].info.tags,
+      vec!["cms".to_string(), "demo".to_string()]
+    );
+  }
+
+  #[test]
+  fn nuclei_runners_buckets_by_name_and_dedups_conditions() {
+    let targets: HashSet<String> = ["http://example.test/".into()].into_iter().collect();
+    let plugins: Vec<PathBuf> = Vec::new();
+    let templates = vec![
+      fake_template("wp-1", "WordPress", &["wordpress", "cms"]),
+      fake_template("wp-2", "WordPress", &["wordpress", "auth"]),
+      fake_template("nginx-1", "nginx", &["nginx"]),
+    ];
+    let mut runners = nuclei_runners(&templates, &targets, &[], &plugins);
+    runners.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(runners.len(), 2);
+    let wp = runners.iter().find(|r| r.name == "WordPress").unwrap();
+    assert!(wp.condition.iter().any(|c| c.contains("'wordpress'")));
+    assert!(wp.condition.iter().any(|c| c.contains("'auth'")));
+    assert!(wp.condition.iter().any(|c| c.contains("'cms'")));
+    let unique: HashSet<_> = wp.condition.iter().collect();
+    assert_eq!(unique.len(), wp.condition.len());
+    assert_eq!(wp.targets, targets);
+  }
+
+  #[test]
+  fn custom_path_rejects_traversal() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(custom_path(dir.path(), "../escape").is_err());
+    let ok = custom_path(dir.path(), "ok-id").unwrap();
+    assert!(ok.starts_with(dir.path()));
+  }
+}

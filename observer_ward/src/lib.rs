@@ -30,6 +30,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 pub mod api;
+pub mod api_fingerprint;
 pub mod cli;
 pub mod error;
 pub mod helper;
@@ -38,7 +39,7 @@ pub mod input;
 pub mod mcp;
 #[cfg(feature = "mitm")]
 pub mod mitm;
-mod nuclei;
+pub(crate) mod nuclei;
 pub mod output;
 pub mod runner;
 pub mod tls;

@@ -528,7 +528,7 @@ impl ObserverWardConfig {
   }
 }
 
-fn has_nuclei_app() -> bool {
+pub(crate) fn has_nuclei_app() -> bool {
   if cfg!(target_os = "windows") {
     Command::new("nuclei.exe")
       .args(["-version"])

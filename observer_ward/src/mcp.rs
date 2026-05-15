@@ -11,12 +11,7 @@ use engine::template::Template;
 use engine::template::cluster::cluster_templates;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
-use rmcp::{
-  ErrorData,
-  handler::server::wrapper::Parameters,
-  model::*,
-  tool, tool_router,
-};
+use rmcp::{ErrorData, handler::server::wrapper::Parameters, model::*, tool, tool_router};
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
 use std::sync::RwLock;

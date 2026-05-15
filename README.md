@@ -599,6 +599,39 @@ Press CTRL+C to quit
 
 - 如果同时开启了`--webhook`或者提交的任务配置中的`webhook`不为空，请求api后会在后台运行任务，结果将通过webhook发送到指定服务器
 
+### 指纹管理与定向 Nuclei 扫描
+
+API server 内置自定义指纹 CRUD 与基于指纹的 nuclei 调用能力。自定义指纹保存在
+`<config-dir>/custom_fingerprints/<id>.yaml`，启动时与内置指纹合并加载，并在
+mutation 后自动重建 cluster。
+
+| Method | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/v1/fingerprints?name=&tag=&severity=&source=&page=&size=` | 分页列表，支持名称/标签/严重度过滤 |
+| GET | `/v1/fingerprints/{id}` | 指纹详情（包含 `source`：`builtin`/`custom`） |
+| POST | `/v1/fingerprints` | 新建自定义指纹（请求体为完整 `Template` JSON） |
+| PUT | `/v1/fingerprints/{id}` | 覆盖自定义指纹；内置指纹只读 |
+| DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
+| POST | `/v1/fingerprints/reload` | 重新加载磁盘指纹并重建 cluster |
+| POST | `/v1/scan/nuclei` | 基于指纹/标签触发 nuclei 定向扫描 |
+
+定向扫描请求体示例：
+
+```json
+{
+  "targets": ["http://example.com"],
+  "fingerprint_ids": ["wordpress"],
+  "extra_tags": [],
+  "nuclei_args": ["-severity", "high,critical"],
+  "auto_detect": false,
+  "plugins": []
+}
+```
+
+`auto_detect=true` 时先执行常规指纹识别，再用匹配到的指纹标签生成 nuclei 的
+`-tc` 条件；否则只按显式提供的 `fingerprint_ids` / `fingerprint_names` 查表。
+当 `nuclei` 二进制不在 `PATH` 中时该端点返回 `503`。
+
 - 如果不想监听本地端口也可以指定`--api-server`参数为unix-socket文件路径，使用socket over http
 
 ```bash,no-run
