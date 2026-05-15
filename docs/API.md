@@ -1,0 +1,628 @@
+# observer_ward 指纹管理与 Nuclei 扫描接口文档
+
+本文档描述 observer_ward API server 中**指纹管理**与**基于指纹的 Nuclei 定向
+扫描**相关接口，供前端与第三方系统对接使用。
+
+## 通用说明
+
+### 服务启动
+
+```bash
+observer_ward --api-server 127.0.0.1:8080 --token <your-token> --config-dir <dir>
+```
+
+- `--api-server`：监听地址，形如 `127.0.0.1:8080`，也支持 unix socket 路径。
+- `--token`：Bearer 鉴权令牌；不传时启动会自动生成一个随机 token。
+- `--config-dir`：配置目录，自定义指纹存放于其下 `custom_fingerprints/` 子目录。
+
+### 请求地址
+
+所有接口的基础地址为：`http://<host>:<port>`，以下文档统一以
+`http://127.0.0.1:8080` 为示例。
+
+### 鉴权
+
+所有接口均需在请求头携带 Bearer Token：
+
+```
+Authorization: Bearer <your-token>
+```
+
+鉴权失败返回 `401 Unauthorized`（无响应体）。
+
+### 通用错误响应
+
+除 `401` 外，错误以统一信封返回：
+
+```json
+{ "message": "错误原因描述" }
+```
+
+### 状态码约定
+
+| 状态码 | 含义 |
+| --- | --- |
+| 200 | 请求成功 |
+| 201 | 资源创建成功 |
+| 400 | 请求参数非法（id 不合法、模板格式错误、targets 为空等） |
+| 401 | 鉴权失败（缺失或错误的 token） |
+| 403 | 禁止操作（试图修改内置只读指纹） |
+| 404 | 资源不存在 |
+| 409 | 资源冲突（指纹 id 已存在） |
+| 503 | 依赖不可用（`nuclei` 二进制不在 PATH 中） |
+
+### 指纹来源（source）
+
+| 取值 | 含义 |
+| --- | --- |
+| `builtin` | 内置指纹，来自 `web_fingerprint_v4.json` / `service_fingerprint_v4.json`，**只读** |
+| `custom` | 自定义指纹，存于 `<config_dir>/custom_fingerprints/<id>.yaml`，可增删改 |
+
+---
+
+## 1. 指纹列表查询
+
+### 功能接口说明
+
+分页查询已加载的全部指纹（内置 + 自定义），支持按名称、标签、严重度、来源过滤。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints`
+
+### 请求方式
+
+`GET`
+
+### 请求示例
+
+```bash
+curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=ollama&page=1&size=2' \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 请求参数说明
+
+参数均为 URL Query 参数，全部可选。
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `name` | string | 否 | - | 按 id 或名称做不区分大小写的子串匹配 |
+| `tag` | string | 否 | - | 按标签精确匹配（指纹的某个 tag 等于该值） |
+| `severity` | string | 否 | - | 按严重度过滤，取值 `unknown`/`info`/`low`/`medium`/`high`/`critical` |
+| `source` | string | 否 | - | 按来源过滤，取值 `builtin` 或 `custom` |
+| `page` | integer | 否 | 1 | 页码，从 1 开始 |
+| `size` | integer | 否 | 50 | 每页条数，范围 1–200，超出自动截断 |
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "total": 1,
+  "page": 1,
+  "size": 2,
+  "items": [
+    {
+      "id": "ollama",
+      "name": "ollama",
+      "author": ["cn-kali-team"],
+      "tags": ["detect", "tech", "ollama"],
+      "severity": "info",
+      "description": null,
+      "source": "builtin"
+    }
+  ]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `total` | integer | 过滤后命中的指纹总数（非当前页条数） |
+| `page` | integer | 当前页码 |
+| `size` | integer | 当前每页条数 |
+| `items` | array | 当前页指纹简要列表 |
+| `items[].id` | string | 指纹唯一标识 |
+| `items[].name` | string | 指纹名称 |
+| `items[].author` | string[] | 作者列表 |
+| `items[].tags` | string[] | 标签列表 |
+| `items[].severity` | string | 严重度 |
+| `items[].description` | string \| null | 描述，可能为空 |
+| `items[].source` | string | 来源，`builtin` 或 `custom` |
+
+---
+
+## 2. 指纹详情查询
+
+### 功能接口说明
+
+按 id 查询单个指纹的完整定义（含匹配规则）。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/{id}`
+
+### 请求方式
+
+`GET`
+
+### 请求示例
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/fingerprints/ollama \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 请求参数说明
+
+| 参数 | 位置 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | 路径 | string | 是 | 指纹 id，仅允许 `[A-Za-z0-9_.:-]`，长度 1–128，不得包含 `..` 或以 `.` 开头 |
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "source": "builtin",
+  "id": "ollama",
+  "info": {
+    "name": "ollama",
+    "author": "cn-kali-team",
+    "tags": "detect,tech,ollama",
+    "severity": "info",
+    "metadata": {
+      "product": "ollama",
+      "shodan-query": ["ollama"],
+      "vendor": "ollama",
+      "verified": true
+    }
+  },
+  "http": [
+    {
+      "method": "GET",
+      "path": ["{{BaseURL}}/"],
+      "matchers": [
+        { "type": "word", "words": ["ollama"], "case-insensitive": true }
+      ]
+    }
+  ]
+}
+```
+
+### 响应结果说明
+
+响应是完整的指纹模板（Template）结构，并在顶层附加 `source` 字段。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `source` | string | 来源，`builtin` 或 `custom` |
+| `id` | string | 指纹 id |
+| `info` | object | 元数据：`name`、`author`、`tags`（逗号分隔字符串）、`severity`、`description`、`metadata` 等 |
+| `http` / `tcp` | array | 匹配规则块，含 `method`、`path`、`matchers`、`extractors` 等 |
+| `flow` | string | 可选，多请求执行流程 |
+| `variables` | object | 可选，模板变量 |
+
+> 注意：详情接口的 `info.tags` 为逗号分隔字符串（模板原始格式），而列表接口
+> 的 `items[].tags` 为字符串数组，两者结构不同。
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | id 不合法 | `{"message":"id must not contain '..' or leading '.'"}` |
+| 404 | 指纹不存在 | `{"message":"fingerprint not found"}` |
+
+---
+
+## 3. 创建自定义指纹
+
+### 功能接口说明
+
+新增一条自定义指纹，落盘为 `<config_dir>/custom_fingerprints/<id>.yaml`，并触发
+匹配引擎（ClusterType）重建。指纹 id 不得与已有指纹（内置或自定义）重复。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "demo-api-doc",
+    "info": {
+      "name": "demo-api-doc",
+      "author": "tester",
+      "tags": "detect,demo",
+      "severity": "info"
+    },
+    "http": [
+      {
+        "method": "GET",
+        "path": ["{{BaseURL}}/"],
+        "matchers": [{ "type": "word", "words": ["Demo"] }]
+      }
+    ]
+  }'
+```
+
+### 请求参数说明
+
+请求体为完整的指纹模板（Template）JSON。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 是 | 指纹 id，仅允许 `[A-Za-z0-9_.:-]`，长度 1–128 |
+| `info` | object | 是 | 元数据对象 |
+| `info.name` | string | 是 | 指纹名称 |
+| `info.author` | string | 否 | 作者，多个用逗号分隔 |
+| `info.tags` | string | 否 | 标签，多个用逗号分隔 |
+| `info.severity` | string | 是 | 严重度，取值见状态码约定上方 |
+| `info.description` | string | 否 | 描述 |
+| `http` / `tcp` | array | 是 | 至少一个匹配规则块 |
+
+> 请求体须严格符合模板结构（`deny_unknown_fields`），多余字段或缺失 `severity`
+> 等必填字段会被反序列化拦截并返回 `400`。
+
+### 响应示例
+
+`201 Created`
+
+```json
+{
+  "id": "demo-api-doc",
+  "path": "/root/.config/observer_ward/custom_fingerprints/demo-api-doc.yaml",
+  "optimized_probes": 9
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 创建的指纹 id |
+| `path` | string | 落盘的 YAML 文件绝对路径 |
+| `optimized_probes` | integer | 重建后匹配引擎的优化探针数量 |
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | id 不合法 / 模板编译失败 / JSON 反序列化失败 | `{"message":"..."}` |
+| 409 | 指纹 id 已存在 | `{"message":"fingerprint 'ollama' already exists"}` |
+
+---
+
+## 4. 更新自定义指纹
+
+### 功能接口说明
+
+覆盖更新一条自定义指纹。**内置指纹只读**，对内置 id 调用本接口返回 `403`。
+若 id 在磁盘上尚不存在，本接口等价于创建（upsert）。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/{id}`
+
+### 请求方式
+
+`PUT`
+
+### 请求示例
+
+```bash
+curl -sS -X PUT http://127.0.0.1:8080/v1/fingerprints/demo-api-doc \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "demo-api-doc",
+    "info": {
+      "name": "demo-api-doc",
+      "author": "tester",
+      "tags": "detect,demo,updated",
+      "severity": "low"
+    },
+    "http": [
+      {
+        "method": "GET",
+        "path": ["{{BaseURL}}/"],
+        "matchers": [{ "type": "word", "words": ["Demo v2"] }]
+      }
+    ]
+  }'
+```
+
+### 请求参数说明
+
+| 参数 | 位置 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | 路径 | string | 是 | 目标指纹 id |
+| 请求体 | body | object | 是 | 完整 Template JSON，结构同「创建」接口 |
+
+> 路径中的 `id` 必须与请求体内的 `id` 一致，否则返回 `400`。
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "id": "demo-api-doc",
+  "path": "/root/.config/observer_ward/custom_fingerprints/demo-api-doc.yaml",
+  "optimized_probes": 9
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 更新的指纹 id |
+| `path` | string | 落盘的 YAML 文件绝对路径 |
+| `optimized_probes` | integer | 重建后匹配引擎的优化探针数量 |
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | id 不合法 / 路径与 body id 不一致 / 模板非法 | `{"message":"..."}` |
+| 403 | 试图修改内置指纹 | `{"message":"built-in fingerprints are read-only"}` |
+
+---
+
+## 5. 删除自定义指纹
+
+### 功能接口说明
+
+删除一条自定义指纹文件并重建匹配引擎。仅能删除 `custom` 来源的指纹。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/{id}`
+
+### 请求方式
+
+`DELETE`
+
+### 请求示例
+
+```bash
+curl -sS -X DELETE http://127.0.0.1:8080/v1/fingerprints/demo-api-doc \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 请求参数说明
+
+| 参数 | 位置 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | 路径 | string | 是 | 待删除的自定义指纹 id |
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "id": "demo-api-doc",
+  "optimized_probes": 9
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 已删除的指纹 id |
+| `optimized_probes` | integer | 重建后匹配引擎的优化探针数量 |
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | id 不合法 | `{"message":"..."}` |
+| 404 | 该 id 没有对应的自定义指纹（内置指纹同样返回 404） | `{"message":"no custom fingerprint with that id"}` |
+
+---
+
+## 6. 重新加载指纹
+
+### 功能接口说明
+
+从磁盘重新读取内置指纹与全部自定义指纹，重建匹配引擎。适用于在 API 外手工
+修改了指纹文件后，需要让 server 生效的场景。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/reload`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/reload \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 请求参数说明
+
+无请求参数，无请求体。
+
+### 响应示例
+
+`200 OK`
+
+```json
+{ "optimized_probes": 9 }
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `optimized_probes` | integer | 重建后匹配引擎的优化探针数量 |
+
+---
+
+## 7. 基于指纹的 Nuclei 定向扫描
+
+### 功能接口说明
+
+对目标发起 Nuclei 漏洞扫描。可以两种方式选定扫描范围：
+
+- **显式模式**：直接给出 `fingerprint_ids` / `fingerprint_names`，系统取这些指纹
+  的标签生成 Nuclei 的 `-tc` 标签条件。
+- **自动识别模式**（`auto_detect=true`）：先对目标执行常规指纹识别，再用命中的
+  指纹标签触发 Nuclei。
+
+两种方式可叠加。还可通过 `extra_tags` 追加标签、`plugins` 指定本地模板路径。
+该接口为同步调用，会阻塞至 Nuclei 执行完成。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/scan/nuclei`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+显式指定指纹：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "targets": ["http://192.168.1.70:11434/"],
+    "fingerprint_ids": ["ollama"]
+  }'
+```
+
+自动识别模式：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "targets": ["http://192.168.1.70:11434/"],
+    "auto_detect": true,
+    "nuclei_args": ["-severity", "high,critical"]
+  }'
+```
+
+### 请求参数说明
+
+请求体为 JSON 对象。
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `targets` | string[] | 是 | - | 扫描目标 URL 列表，非法 URI 会被过滤；全部非法返回 400 |
+| `fingerprint_ids` | string[] | 否 | `[]` | 按指纹 id 选取，取其标签生成 Nuclei 条件 |
+| `fingerprint_names` | string[] | 否 | `[]` | 按指纹名称选取 |
+| `extra_tags` | string[] | 否 | `[]` | 追加的 Nuclei 标签 |
+| `nuclei_args` | string[] | 否 | `[]` | 透传给 Nuclei 的额外命令行参数；非空时覆盖 server 启动时的 `--nuclei-args` |
+| `auto_detect` | boolean | 否 | `false` | 为 `true` 时先做指纹识别再扫描 |
+| `plugins` | string[] | 否 | `[]` | 本地 Nuclei 模板文件路径，经 `-t` 传入 |
+
+> 当 `fingerprint_ids` / `fingerprint_names` 未命中任何指纹，且 `extra_tags` 与
+> `plugins` 也为空时，返回 `400`。
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "targets": ["http://192.168.1.70:11434/"],
+  "matched_fingerprints": ["ollama"],
+  "fingerprint_results": [],
+  "nuclei": [
+    {
+      "name": "ollama",
+      "nuclei": [
+        {
+          "template-id": "CVE-2024-37032",
+          "matched-at": "http://192.168.1.70:11434/api/push",
+          "timestamp": "2026-05-15T14:00:26.135827596+08:00",
+          "info": {
+            "name": "Ollama - Remote Code Execution",
+            "severity": "critical",
+            "tags": "cve,cve2024,ollama,rce,ai,vkev,vuln"
+          },
+          "curl-command": "curl -X 'POST' ..."
+        },
+        {
+          "template-id": "ollama-improper-authorization",
+          "matched-at": "http://192.168.1.70:11434/api/tags",
+          "info": { "name": "Ollama - Improper Authorization", "severity": "medium" }
+        },
+        {
+          "template-id": "ollama-llm-panel",
+          "matched-at": "http://192.168.1.70:11434/",
+          "info": { "name": "Ollama LLM Panel - Detect", "severity": "info" }
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `targets` | string[] | 本次请求的目标列表（原样回显） |
+| `matched_fingerprints` | string[] | 实际用于生成 Nuclei 条件的指纹 id 列表 |
+| `fingerprint_results` | array | `auto_detect=true` 时的指纹识别结果；显式模式下为空数组 |
+| `nuclei` | array | 按指纹名分组的扫描结果 |
+| `nuclei[].name` | string | 触发该组的指纹名称 |
+| `nuclei[].nuclei` | array | 该组命中的 Nuclei 结果列表 |
+
+单条 Nuclei 结果字段（字段名为 kebab-case，沿用 Nuclei 原始输出）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `template-id` | string | Nuclei 模板 id |
+| `matched-at` | string | 命中的具体 URL |
+| `timestamp` | string | 命中时间（RFC3339） |
+| `info` | object | 模板元信息：`name`、`severity`、`tags`、`description`、`reference` 等 |
+| `curl-command` | string | 可复现该命中的 curl 命令 |
+| `meta` | object | 提取到的额外元数据 |
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | `targets` 为空 / 全部 URI 非法 / 未命中任何指纹且无 tag/plugin | `{"message":"..."}` |
+| 503 | 服务器未安装 `nuclei` 二进制 | `{"message":"nuclei binary not found in PATH"}` |
+
+---
+
+## 附录：端点速查
+
+| # | 方法 | 路径 | 用途 |
+| --- | --- | --- | --- |
+| 1 | GET | `/v1/fingerprints` | 指纹分页列表 |
+| 2 | GET | `/v1/fingerprints/{id}` | 指纹详情 |
+| 3 | POST | `/v1/fingerprints` | 创建自定义指纹 |
+| 4 | PUT | `/v1/fingerprints/{id}` | 更新自定义指纹 |
+| 5 | DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
+| 6 | POST | `/v1/fingerprints/reload` | 重新加载指纹并重建引擎 |
+| 7 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
