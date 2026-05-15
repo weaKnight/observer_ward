@@ -51,6 +51,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: unit tests (api_fingerprint)
-        run: cargo test -p observer_ward --lib api_fingerprint::
+        run: "cargo test -p observer_ward --lib api_fingerprint::"
       - name: build (debug)
         run: cargo build -p observer_ward
