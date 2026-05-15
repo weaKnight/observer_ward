@@ -64,20 +64,17 @@ gh pr create --base main --fill
 
 | 文件 | 触发 | 用途 |
 | --- | --- | --- |
-| `private-ci.yml` | push main / PR | rustfmt + clippy + 单测 + debug build（Ubuntu/macOS） |
-| `private-release.yml` | push tag `v*.*.*` 或手工 dispatch | 构建 5 个平台二进制并发布到对应 Release |
+| `private-ci.yml` | push main / PR | rustfmt + clippy + 单测 + debug build（Ubuntu only） |
+| `private-release.yml` | push tag `v*.*.*` 或手工 dispatch | 构建 Linux x86_64-musl 与 aarch64-gnu 二进制并发布到对应 Release |
 | `test.yml`（上游） | PR | 受 `emo-crab/` 守卫，私有 fork 不会执行 |
 | `default-release.yml`（上游） | workflow_call | 上游用于覆盖 `defaultv4` tag，私有仓不直接使用 |
 | `codeql-analysis.yml`（上游） | schedule | GitHub 安全扫描，私有仓需启用 GHAS 才生效 |
 | `docker-publish.yml`（上游） | tag | Docker Hub 发布，私有仓默认未配置 secrets，跳过 |
 
-支持的 release 目标平台：
+支持的 release 目标平台（仅 Linux）：
 
-- `x86_64-unknown-linux-musl`
-- `aarch64-unknown-linux-gnu`
-- `x86_64-apple-darwin`
-- `aarch64-apple-darwin`
-- `x86_64-pc-windows-msvc`
+- `x86_64-unknown-linux-musl`（静态链接，可在大多数发行版直接运行）
+- `aarch64-unknown-linux-gnu`（ARM64 Linux，依赖 glibc）
 
 ## 5. 发布版本
 
@@ -98,7 +95,7 @@ git push origin v2026.05.15
 gh run watch
 ```
 
-发布完成后 `gh release view v2026.05.15` 可以看到 5 个平台产物（tar.gz / zip）以及自动生成的 release notes。
+发布完成后 `gh release view v2026.05.15` 可以看到两个 Linux tar.gz 产物以及自动生成的 release notes。
 
 手工触发（不打 tag 也能跑发布）：
 

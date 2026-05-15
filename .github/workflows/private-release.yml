@@ -22,22 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            asset_ext: tar.gz
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            asset_ext: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset_ext: tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset_ext: tar.gz
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset_ext: zip
-    runs-on: ${{ matrix.os }}
+          - target: x86_64-unknown-linux-musl
+          - target: aarch64-unknown-linux-gnu
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -52,19 +39,10 @@ jobs:
           fi
 
       - name: Install Linux deps
-        if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools pkg-config libssl-dev protobuf-compiler gcc-aarch64-linux-gnu
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-
-      - name: Install macOS deps
-        if: matrix.os == 'macos-latest'
-        run: brew install protobuf
-
-      - name: Install Windows deps
-        if: matrix.os == 'windows-latest'
-        run: choco install -y --no-progress protoc llvm openssl
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -83,15 +61,9 @@ jobs:
           staging="${BIN_NAME}_${{ steps.tag.outputs.name }}_${{ matrix.target }}"
           mkdir -p "$staging"
           cp README.md LICENSE "$staging/"
-          if [ "${{ matrix.asset_ext }}" = "zip" ]; then
-            cp "target/${{ matrix.target }}/release/${BIN_NAME}.exe" "$staging/"
-            7z a "${staging}.zip" "./${staging}/*"
-            echo "ASSET=${staging}.zip" >> "$GITHUB_ENV"
-          else
-            cp "target/${{ matrix.target }}/release/${BIN_NAME}" "$staging/"
-            tar czf "${staging}.tar.gz" "$staging"
-            echo "ASSET=${staging}.tar.gz" >> "$GITHUB_ENV"
-          fi
+          cp "target/${{ matrix.target }}/release/${BIN_NAME}" "$staging/"
+          tar czf "${staging}.tar.gz" "$staging"
+          echo "ASSET=${staging}.tar.gz" >> "$GITHUB_ENV"
 
       - name: Upload to release
         uses: softprops/action-gh-release@v2
