@@ -114,8 +114,8 @@ chmod 755 "$STAGE/install-offline.sh"
   ( cd "$STAGE/bin" && sha256sum observer_ward-* )
   echo
   echo "内容:"
-  echo "  bin/observer_ward-x86_64       x86_64 musl 静态二进制"
-  echo "  bin/observer_ward-aarch64      aarch64 musl 静态二进制"
+  echo "  bin/observer_ward-x86_64       x86_64 静态二进制 (musl)"
+  echo "  bin/observer_ward-aarch64      aarch64 静态二进制 (gnu)"
   echo "  fingerprints/web_fingerprint_v4.json  内置指纹（FingerprintHub）"
   echo "  fingerprints/aig-snapshot/     AI 指纹快照（AI-Infra-Guard，Apache-2.0）"
   echo "  deploy.sh                      部署脚本"
