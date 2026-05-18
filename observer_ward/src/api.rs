@@ -157,6 +157,7 @@ pub async fn api_server(
       .service(api_fingerprint::update_fingerprint)
       .service(api_fingerprint::delete_fingerprint)
       .service(api_fingerprint::reload_fingerprints)
+      .service(api_fingerprint::import_fingerprints)
       .service(api_fingerprint::nuclei_scan)
   });
   let (http_server, url) = match &listening_address {
@@ -209,6 +210,7 @@ pub async fn api_server(
       .service(api_fingerprint::update_fingerprint)
       .service(api_fingerprint::delete_fingerprint)
       .service(api_fingerprint::reload_fingerprints)
+      .service(api_fingerprint::import_fingerprints)
       .service(api_fingerprint::nuclei_scan)
   });
   let (http_server, url) = match &listening_address {

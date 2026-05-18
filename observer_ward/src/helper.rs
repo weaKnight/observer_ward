@@ -167,7 +167,89 @@ impl<'a> Helper<'a> {
     };
   }
 
+  /// Convert AI-Infra-Guard fingerprints under `path` (file or directory) and
+  /// persist them as custom fingerprints. Adapts the AIG matcher DSL to the
+  /// structured `Template` format used by observer_ward.
+  pub fn import_aig(&self, path: &std::path::Path) {
+    let reports = match crate::aig::collect_from_path(path) {
+      Ok(r) => r,
+      Err(err) => {
+        error!("{}read AIG path {}: {err}", Emoji("💢", ""), path.display());
+        return;
+      }
+    };
+    let dir = match crate::api_fingerprint::ensure_custom_dir(&self.config.config_dir) {
+      Ok(d) => d,
+      Err(err) => {
+        error!("{}custom fingerprints dir: {err}", Emoji("💢", ""));
+        return;
+      }
+    };
+    // 内置指纹只读，AIG 指纹与其 id 冲突时跳过，避免落下被遮蔽的影子文件
+    // （与 API 端点 POST /v1/fingerprints/import 的冲突处理保持一致）。
+    let builtin_ids: std::collections::HashSet<String> =
+      self.config.templates().into_iter().map(|t| t.id).collect();
+    let (mut ok, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+    for report in reports {
+      match report.outcome {
+        Ok(converted) => {
+          for w in &converted.warnings {
+            warn!("{}AIG {}: {w}", Emoji("⚠️", ""), report.source);
+          }
+          if builtin_ids.contains(&converted.template.id) {
+            skipped += 1;
+            warn!(
+              "{}skip {}: id '{}' collides with a built-in fingerprint",
+              Emoji("⚠️", ""),
+              report.source,
+              converted.template.id
+            );
+            continue;
+          }
+          let file = dir.join(format!("{}.yaml", converted.template.id.replace(':', "_")));
+          match serde_yaml::to_string(&converted.template) {
+            Ok(yaml) => match std::fs::write(&file, yaml) {
+              Ok(_) => {
+                ok += 1;
+                info!(
+                  "{}imported {} -> {}",
+                  Emoji("📥", ""),
+                  report.source,
+                  file.display()
+                );
+              }
+              Err(err) => {
+                failed += 1;
+                error!("{}write {}: {err}", Emoji("💢", ""), file.display());
+              }
+            },
+            Err(err) => {
+              failed += 1;
+              error!("{}serialize {}: {err}", Emoji("💢", ""), report.source);
+            }
+          }
+        }
+        Err(err) => {
+          failed += 1;
+          error!(
+            "{}AIG {} conversion failed: {err}",
+            Emoji("💢", ""),
+            report.source
+          );
+        }
+      }
+    }
+    info!(
+      "{}AIG import finished: {ok} imported, {skipped} skipped, {failed} failed",
+      Emoji("✅", "")
+    );
+  }
+
   pub async fn run(&self) {
+    if let Some(path) = self.config.import_aig.clone() {
+      self.import_aig(&path);
+      std::process::exit(0);
+    }
     if self.config.update_fingerprint {
       self.update_fingerprint().await;
       std::process::exit(0);

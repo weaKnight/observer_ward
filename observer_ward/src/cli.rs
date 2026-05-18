@@ -249,6 +249,10 @@ pub struct ObserverWardConfig {
   #[argh(switch)]
   #[serde(default)]
   pub update_plugin: bool,
+  /// import AI-Infra-Guard fingerprints (file or dir) into custom_fingerprints
+  #[argh(option)]
+  #[serde(skip)]
+  pub import_aig: Option<PathBuf>,
   #[cfg(not(target_os = "windows"))]
   /// api background service
   #[argh(switch)]

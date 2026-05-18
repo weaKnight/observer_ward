@@ -494,6 +494,148 @@ pub async fn reload_fingerprints(
 }
 
 // ---------------------------------------------------------------------------
+// AIG fingerprint import
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ImportRequest {
+  /// Raw AI-Infra-Guard fingerprint YAML; multiple documents are supported.
+  pub content: String,
+  /// Overwrite an existing custom fingerprint with the same id. Default false.
+  #[serde(default)]
+  pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct ImportItem {
+  source: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  id: Option<String>,
+  /// One of `imported` / `skipped` / `failed`.
+  status: &'static str,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  path: Option<String>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  warnings: Vec<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  message: Option<String>,
+}
+
+/// Imports AI-Infra-Guard fingerprints, adapting their matcher DSL to the
+/// structured `Template` format and persisting them as custom fingerprints.
+#[post("/v1/fingerprints/import")]
+pub async fn import_fingerprints(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  body: web::Json<ImportRequest>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let req = body.into_inner();
+  let config = cli_config.get_ref();
+  let (existing, custom_ids) = collect_with_source(config);
+  let builtin_ids: HashSet<String> = existing
+    .iter()
+    .filter(|(_, s)| *s == FingerprintSource::Builtin)
+    .map(|(t, _)| t.id.clone())
+    .collect();
+
+  let reports = crate::aig::convert_yaml_documents(&req.content);
+  let mut items: Vec<ImportItem> = Vec::new();
+  let (mut imported, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+
+  for report in reports {
+    match report.outcome {
+      Ok(converted) => {
+        let id = converted.template.id.clone();
+        // 内置指纹只读，不允许被 AIG 导入覆盖。
+        if builtin_ids.contains(&id) && !custom_ids.contains(&id) {
+          skipped += 1;
+          items.push(ImportItem {
+            source: report.source,
+            id: Some(id),
+            status: "skipped",
+            path: None,
+            warnings: converted.warnings,
+            message: Some("id collides with a built-in fingerprint".into()),
+          });
+          continue;
+        }
+        if custom_ids.contains(&id) && !req.overwrite {
+          skipped += 1;
+          items.push(ImportItem {
+            source: report.source,
+            id: Some(id),
+            status: "skipped",
+            path: None,
+            warnings: converted.warnings,
+            message: Some("custom fingerprint already exists (set overwrite=true)".into()),
+          });
+          continue;
+        }
+        let mut template = converted.template;
+        match write_custom_template(config, &mut template, None) {
+          Ok(path) => {
+            imported += 1;
+            items.push(ImportItem {
+              source: report.source,
+              id: Some(template.id),
+              status: "imported",
+              path: Some(path.to_string_lossy().into_owned()),
+              warnings: converted.warnings,
+              message: None,
+            });
+          }
+          Err(_) => {
+            failed += 1;
+            items.push(ImportItem {
+              source: report.source,
+              id: Some(template.id),
+              status: "failed",
+              path: None,
+              warnings: converted.warnings,
+              message: Some("failed to persist template".into()),
+            });
+          }
+        }
+      }
+      Err(err) => {
+        failed += 1;
+        items.push(ImportItem {
+          source: report.source,
+          id: None,
+          status: "failed",
+          path: None,
+          warnings: Vec::new(),
+          message: Some(err),
+        });
+      }
+    }
+  }
+
+  let optimized_probes = if imported > 0 {
+    match rebuild_cluster(config, &cl) {
+      Ok(count) => Some(count),
+      Err(e) => return err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+  } else {
+    None
+  };
+  info!("AIG import: {imported} imported, {skipped} skipped, {failed} failed");
+
+  HttpResponse::Ok().json(serde_json::json!({
+    "imported": imported,
+    "skipped": skipped,
+    "failed": failed,
+    "optimized_probes": optimized_probes,
+    "results": items,
+  }))
+}
+
+// ---------------------------------------------------------------------------
 // Nuclei-targeted scan
 // ---------------------------------------------------------------------------
 

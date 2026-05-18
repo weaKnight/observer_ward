@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+pub mod aig;
 pub mod api;
 pub mod api_fingerprint;
 pub mod cli;

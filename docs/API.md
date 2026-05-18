@@ -478,7 +478,132 @@ curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/reload \
 
 ---
 
-## 7. 基于指纹的 Nuclei 定向扫描
+## 7. 导入 AI 指纹（AI-Infra-Guard 适配）
+
+### 功能接口说明
+
+接收 [AI-Infra-Guard](https://github.com/Tencent/AI-Infra-Guard)（AIG）格式的 AI
+基础设施指纹，**自动适配为本工具的 `Template` 格式**并落盘为自定义指纹，随后重建
+匹配引擎。AIG 指纹按 Apache-2.0 许可证使用，转换产物会在 `info.reference` 与
+`info.metadata.source` 中保留归属声明。
+
+导入后的指纹来源为 `custom`，并统一带有 `ai` 标签，可用
+`GET /v1/fingerprints?tag=ai` 过滤。
+
+> 命令行也提供等价能力：`observer_ward --import-aig <文件或目录> --config-dir <dir>`。
+
+### 适配规则
+
+AIG 与本工具 `Template` 的格式差异由服务端自动转换：
+
+| AIG 写法 | 转换结果 |
+| --- | --- |
+| `info.desc` | `info.description` |
+| 无 `id` | 由 `info.name` 规范化生成（小写、空白转 `-`） |
+| 无 `tags` | 合成 `detect,tech,<product>,ai` |
+| `path: '/'` | `path: ["{{BaseURL}}/"]` |
+| `body="X"` | `{type: word, part: body, words: ["X"]}` |
+| `header="X"` | `{type: word, part: header, words: ["X"]}` |
+| `title="X"` | `{type: regex, regex: ["(?mi)<title[^>]*>X.*?</title>"]}` |
+| `icon="H"` | `{type: favicon, hash: ["H"]}` |
+| `A && B` | 多个 matcher + `matchers-condition: and` |
+| `A \|\| B` | 多个 matcher（默认 OR） |
+| `version` 块 + `extractor` | 追加一条带 regex `extractors` 的 `http` 请求 |
+
+> 单条 matcher DSL 中不支持 `&&` 与 `\|\|` 混用；遇到无法解析的 matcher 会跳过
+> 并在响应的 `warnings` 中说明，不影响该指纹其余规则的转换。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/import`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/import \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "content": "info:\n  name: ollama\n  severity: info\nhttp:\n  - method: GET\n    path: \"/\"\n    matchers:\n      - body=\"Ollama is running\"\n",
+    "overwrite": false
+  }'
+```
+
+### 请求参数说明
+
+请求体为 JSON 对象。
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `content` | string | 是 | - | AIG 格式指纹 YAML 原文；支持以 `---` 分隔的多文档 |
+| `overwrite` | boolean | 否 | `false` | 是否覆盖同名的已有自定义指纹 |
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "imported": 2,
+  "skipped": 1,
+  "failed": 1,
+  "optimized_probes": 35,
+  "results": [
+    {
+      "source": "document #1",
+      "id": "ollama",
+      "status": "imported",
+      "path": "/root/.config/observer_ward/custom_fingerprints/ollama.yaml"
+    },
+    {
+      "source": "document #2",
+      "id": "dify",
+      "status": "imported",
+      "path": "/root/.config/observer_ward/custom_fingerprints/dify.yaml",
+      "warnings": ["rule[0]: skip matcher (mixed '&&' and '||' in one matcher is not supported): ..."]
+    },
+    {
+      "source": "document #3",
+      "id": "vllm",
+      "status": "skipped",
+      "message": "custom fingerprint already exists (set overwrite=true)"
+    },
+    {
+      "source": "document #4",
+      "status": "failed",
+      "message": "yaml parse failed: ..."
+    }
+  ]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `imported` | integer | 成功导入并落盘的指纹数 |
+| `skipped` | integer | 因 id 冲突而跳过的指纹数 |
+| `failed` | integer | 解析或转换失败的指纹数 |
+| `optimized_probes` | integer \| null | 有指纹导入时为重建后的优化探针数，否则为 `null` |
+| `results` | array | 每个文档的处理结果 |
+| `results[].source` | string | 来源标识，多文档时为 `document #N` |
+| `results[].id` | string | 转换得到的指纹 id（失败且未解析出指纹时缺省） |
+| `results[].status` | string | `imported` / `skipped` / `failed` |
+| `results[].path` | string | 落盘路径，仅 `imported` 时存在 |
+| `results[].warnings` | string[] | 转换过程中的非致命告警，可能缺省 |
+| `results[].message` | string | `skipped` / `failed` 的原因说明 |
+
+> 本接口为批量部分成功语义：只要请求体本身是合法 JSON，即返回 `200`，逐条结果
+> 见 `results`。`skipped` 包含两种情况：与**内置指纹** id 冲突（内置只读，不可覆盖），
+> 或与已有**自定义指纹**冲突且未设 `overwrite`。
+
+---
+
+## 8. 基于指纹的 Nuclei 定向扫描
 
 ### 功能接口说明
 
@@ -625,4 +750,5 @@ curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
 | 4 | PUT | `/v1/fingerprints/{id}` | 更新自定义指纹 |
 | 5 | DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
 | 6 | POST | `/v1/fingerprints/reload` | 重新加载指纹并重建引擎 |
-| 7 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
+| 7 | POST | `/v1/fingerprints/import` | 导入 AI 指纹（AI-Infra-Guard 适配） |
+| 8 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
