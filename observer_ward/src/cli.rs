@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env::current_dir;
 use std::fmt::{Display, Formatter};
-use std::fs::File;
+use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -479,16 +479,13 @@ impl ObserverWardConfig {
       return ts;
     }
     if let Some(fp) = &self.probe_path {
-      if let Ok(f) = File::open(fp) {
-        let ext = fp.extension().and_then(|x| x.to_str()).unwrap_or_default();
-        match ext {
-          "json" => {
-            templates = serde_json::from_reader(f).expect("load fingerprint err");
-          }
-          "yaml" | "yml" => match parse_yaml(fp) {
-            Ok(t) => {
-              templates.push(t);
-            }
+      let ext = fp.extension().and_then(|x| x.to_str()).unwrap_or_default();
+      match ext {
+        // `serde_json::from_reader` 在裸 `File` 上会逐字节系统调用读取，
+        // 对 MB 级指纹库极慢；先整体读入内存再 `from_slice` 解析。
+        "json" => match fs::read(fp) {
+          Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(t) => templates = t,
             Err(err) => {
               error!(
                 "{}load template {} err {}",
@@ -498,9 +495,30 @@ impl ObserverWardConfig {
               );
             }
           },
-          _ => {}
-        }
-      };
+          Err(err) => {
+            error!(
+              "{}load template {} err {}",
+              Emoji("💢", ""),
+              fp.to_string_lossy(),
+              err
+            );
+          }
+        },
+        "yaml" | "yml" => match parse_yaml(fp) {
+          Ok(t) => {
+            templates.push(t);
+          }
+          Err(err) => {
+            error!(
+              "{}load template {} err {}",
+              Emoji("💢", ""),
+              fp.to_string_lossy(),
+              err
+            );
+          }
+        },
+        _ => {}
+      }
     } else {
       for path in ["web_fingerprint_v4.json", "service_fingerprint_v4.json"] {
         let fingerprint_path = current_dir().map_or(self.config_dir.join(path), |x| {
@@ -511,8 +529,10 @@ impl ObserverWardConfig {
             self.config_dir.join(path)
           }
         });
-        if let Ok(f) = File::open(&fingerprint_path) {
-          match serde_json::from_reader::<File, Vec<_>>(f) {
+        // 文件不存在时静默跳过（与原 `File::open` 失败行为一致）；
+        // 仅在解析失败时记录错误。
+        if let Ok(bytes) = fs::read(&fingerprint_path) {
+          match serde_json::from_slice::<Vec<_>>(&bytes) {
             Ok(t) => {
               templates.extend(t);
             }

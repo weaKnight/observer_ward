@@ -103,6 +103,67 @@ gh run watch
 gh workflow run private-release.yml -f tag=v2026.05.15-manual
 ```
 
+## 5.1 部署与开机自启
+
+### 手动启动命令
+
+```bash
+observer_ward \
+  --api-server 0.0.0.0:18443 \
+  --config-dir /root/.config/observer_ward \
+  --token "$(cat /root/.config/observer_ward/.api_token)"
+```
+
+- `--api-server 0.0.0.0:18443`：监听所有网卡的 18443 端口；仅本机访问改为 `127.0.0.1:18443`。
+- `--config-dir`：指纹与自定义指纹（`custom_fingerprints/`）所在目录。
+- `--token`：Bearer 鉴权令牌，此处从权限 600 的 `.api_token` 文件读取。
+
+后台运行（非 systemd 场景）：
+
+```bash
+nohup observer_ward --api-server 0.0.0.0:18443 \
+  --config-dir /root/.config/observer_ward \
+  --token "$(cat /root/.config/observer_ward/.api_token)" \
+  > /var/log/observer_ward.log 2>&1 &
+```
+
+### systemd 开机自启
+
+unit 模板见 `dev-script/observer_ward.service`。安装步骤：
+
+```bash
+# 1. 安装二进制（release 产物）
+sudo install -m 0755 target/release/observer_ward /usr/local/bin/observer_ward
+
+# 2. 准备配置目录与 token
+mkdir -p /root/.config/observer_ward/custom_fingerprints
+cat /proc/sys/kernel/random/uuid > /root/.config/observer_ward/.api_token
+chmod 600 /root/.config/observer_ward/.api_token
+# 首次需要内置指纹库：
+curl -sSL -o /root/.config/observer_ward/web_fingerprint_v4.json \
+  https://0x727.github.io/FingerprintHub/web_fingerprint_v4.json
+
+# 3. 安装并启用 service
+sudo cp dev-script/observer_ward.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now observer_ward
+```
+
+常用运维命令：
+
+```bash
+systemctl status observer_ward      # 查看状态
+systemctl restart observer_ward     # 重启
+systemctl stop observer_ward        # 停止
+systemctl disable observer_ward     # 取消开机自启
+journalctl -u observer_ward -f      # 实时日志
+cat /root/.config/observer_ward/.api_token   # 查看当前 token
+```
+
+> nuclei 定向扫描端点 `/v1/scan/nuclei` 需要 `nuclei` 二进制在 PATH 中。
+> systemd 默认 PATH 较窄，若 nuclei 装在非标准路径，可在 unit 的 `[Service]`
+> 段加 `Environment=PATH=/usr/local/bin:/usr/bin:/bin:<nuclei 所在目录>`。
+
 ## 6. 与上游同步
 
 每月或上游有重要变更时执行：

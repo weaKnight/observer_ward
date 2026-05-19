@@ -18,7 +18,7 @@ use engine::template::Template;
 use engine::template::cluster::cluster_templates;
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,43 @@ use crate::worker::AsynqClient;
 pub const CUSTOM_DIR_NAME: &str = "custom_fingerprints";
 const DEFAULT_PAGE_SIZE: usize = 50;
 const MAX_PAGE_SIZE: usize = 200;
+/// 由 AIG 适配导入的 AI 指纹统一携带该标签，用于在指纹管理接口中按 AI 维度过滤。
+const AI_TAG: &str = "ai";
+
+/// 判断一条指纹是否为 AI 指纹（携带 `ai` 标签）。
+fn is_ai_template(t: &Template) -> bool {
+  t.info.tags.iter().any(|tag| tag == AI_TAG)
+}
+
+/// 内置指纹（web/service JSON，约 3000+ 条、1MB+）在进程内只解析一次后缓存。
+/// 这些文件在服务运行期间不变；唯一会改写它们的 `update_fingerprint` 操作
+/// 会通过 [`invalidate_builtin_cache`] 主动失效缓存。
+///
+/// 此前每个指纹管理请求都会调用 `config.templates()` 重新读盘并反序列化
+/// 整个指纹库，单请求耗时数秒——缓存后降为一次性成本。
+static BUILTIN_CACHE: RwLock<Option<Arc<Vec<Template>>>> = RwLock::new(None);
+
+/// 返回内置指纹列表，首次调用时加载并缓存，后续命中缓存零解析开销。
+fn builtin_templates(config: &ObserverWardConfig) -> Arc<Vec<Template>> {
+  if let Ok(guard) = BUILTIN_CACHE.read()
+    && let Some(cached) = guard.as_ref()
+  {
+    return cached.clone();
+  }
+  let loaded = Arc::new(config.templates());
+  if let Ok(mut guard) = BUILTIN_CACHE.write() {
+    *guard = Some(loaded.clone());
+  }
+  loaded
+}
+
+/// 在内置指纹文件被 `update_fingerprint` 改写后清空缓存，
+/// 使下一次请求重新加载最新指纹库。
+pub fn invalidate_builtin_cache() {
+  if let Ok(mut guard) = BUILTIN_CACHE.write() {
+    *guard = None;
+  }
+}
 
 /// Returns the directory that holds user-managed fingerprint YAML files,
 /// creating it if missing.
@@ -106,7 +143,7 @@ pub fn load_custom_templates(config_dir: &Path) -> Vec<Template> {
 }
 
 fn all_templates(config: &ObserverWardConfig) -> Vec<Template> {
-  let mut t = config.templates();
+  let mut t: Vec<Template> = builtin_templates(config).as_ref().clone();
   t.extend(load_custom_templates(&config.config_dir));
   t
 }
@@ -116,6 +153,17 @@ fn all_templates(config: &ObserverWardConfig) -> Vec<Template> {
 pub enum FingerprintSource {
   Builtin,
   Custom,
+}
+
+/// 指纹列表的查询范围。默认 [`ListScope::Ai`]，即只返回 AI 指纹。
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ListScope {
+  /// 只返回携带 `ai` 标签的 AI 指纹。
+  #[default]
+  Ai,
+  /// 返回全部指纹（内置 + 自定义，含非 AI 指纹）。
+  All,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,6 +208,8 @@ pub struct ListQuery {
   pub tag: Option<String>,
   pub severity: Option<String>,
   pub source: Option<FingerprintSource>,
+  /// 查询范围，`ai`（默认，仅 AI 指纹）或 `all`（全部指纹）。
+  pub scope: Option<ListScope>,
   pub page: Option<usize>,
   pub size: Option<usize>,
 }
@@ -187,16 +237,15 @@ fn collect_with_source(
 ) -> (Vec<(Template, FingerprintSource)>, HashSet<String>) {
   let custom = load_custom_templates(&config.config_dir);
   let custom_ids: HashSet<String> = custom.iter().map(|t| t.id.clone()).collect();
-  let mut all: Vec<(Template, FingerprintSource)> = config
-    .templates()
-    .into_iter()
+  let mut all: Vec<(Template, FingerprintSource)> = builtin_templates(config)
+    .iter()
     .map(|t| {
       let src = if custom_ids.contains(&t.id) {
         FingerprintSource::Custom
       } else {
         FingerprintSource::Builtin
       };
-      (t, src)
+      (t.clone(), src)
     })
     .collect();
   let known: HashSet<String> = all.iter().map(|(t, _)| t.id.clone()).collect();
@@ -239,11 +288,16 @@ pub async fn list_fingerprints(
     return HttpResponse::Unauthorized().finish();
   }
   let q = query.into_inner();
+  let scope = q.scope.unwrap_or_default();
   let (all, _) = collect_with_source(cli_config.get_ref());
   let needle = q.name.as_deref().map(str::to_ascii_lowercase);
   let filtered: Vec<FingerprintBrief> = all
     .iter()
     .filter(|(t, source)| {
+      // 默认只查询 AI 指纹；scope=all 时放开该限制。
+      if scope == ListScope::Ai && !is_ai_template(t) {
+        return false;
+      }
       if let Some(s) = &q.source
         && s != source
       {
@@ -283,6 +337,85 @@ pub async fn list_fingerprints(
     total,
     page,
     size,
+    items,
+  })
+}
+
+#[derive(Debug, Serialize)]
+pub struct TagSet {
+  /// 去重后的标签数量。
+  pub total: usize,
+  /// 升序排列、去重后的标签集合。
+  pub tags: Vec<String>,
+}
+
+/// Returns the deduplicated, sorted set of tags carried by all AI fingerprints
+/// (those tagged `ai`). Useful for driving tag filters in management UIs.
+///
+/// 注册顺序须先于 `GET /v1/fingerprints/{id}`，否则 `tags` 会被动态段捕获。
+#[get("/v1/fingerprints/tags")]
+pub async fn list_fingerprint_tags(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let (all, _) = collect_with_source(cli_config.get_ref());
+  let tags: BTreeSet<String> = all
+    .iter()
+    .filter(|(t, _)| is_ai_template(t))
+    .flat_map(|(t, _)| t.info.tags.iter().cloned())
+    .collect();
+  let tags: Vec<String> = tags.into_iter().collect();
+  HttpResponse::Ok().json(TagSet {
+    total: tags.len(),
+    tags,
+  })
+}
+
+#[derive(Debug, Serialize)]
+pub struct FingerprintName {
+  pub id: String,
+  pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FingerprintNameSet {
+  /// AI 指纹条目数量。
+  pub total: usize,
+  /// 按名称（再按 id）升序排列的 id+name 配对列表。
+  pub items: Vec<FingerprintName>,
+}
+
+/// Returns the id+name pairs of every AI fingerprint (those tagged `ai`),
+/// deduplicated by id and sorted by name. Useful for driving name pickers /
+/// dropdowns in management UIs without paging through `/v1/fingerprints`.
+///
+/// 注册顺序须先于 `GET /v1/fingerprints/{id}`，否则 `names` 会被动态段捕获。
+#[get("/v1/fingerprints/names")]
+pub async fn list_fingerprint_names(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  // collect_with_source 已按 id 去重，每个指纹只出现一次。
+  let (all, _) = collect_with_source(cli_config.get_ref());
+  let mut items: Vec<FingerprintName> = all
+    .iter()
+    .filter(|(t, _)| is_ai_template(t))
+    .map(|(t, _)| FingerprintName {
+      id: t.id.clone(),
+      name: t.info.name.clone(),
+    })
+    .collect();
+  items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+  HttpResponse::Ok().json(FingerprintNameSet {
+    total: items.len(),
     items,
   })
 }
@@ -943,6 +1076,57 @@ mod tests {
     let unique: HashSet<_> = wp.condition.iter().collect();
     assert_eq!(unique.len(), wp.condition.len());
     assert_eq!(wp.targets, targets);
+  }
+
+  #[test]
+  fn is_ai_template_detects_ai_tag() {
+    let ai = fake_template("dify", "Dify", &["detect", "tech", "dify", "ai"]);
+    let non_ai = fake_template("wp", "WordPress", &["cms", "wordpress"]);
+    assert!(is_ai_template(&ai));
+    assert!(!is_ai_template(&non_ai));
+  }
+
+  #[test]
+  fn list_scope_defaults_to_ai() {
+    assert_eq!(ListScope::default(), ListScope::Ai);
+  }
+
+  #[test]
+  fn ai_tag_set_dedups_and_excludes_non_ai() {
+    let templates = [
+      fake_template("dify", "Dify", &["detect", "tech", "dify", "ai"]),
+      fake_template("ollama", "Ollama", &["detect", "tech", "ollama", "ai"]),
+      fake_template("wp", "WordPress", &["cms", "wordpress"]),
+    ];
+    let tags: BTreeSet<String> = templates
+      .iter()
+      .filter(|t| is_ai_template(t))
+      .flat_map(|t| t.info.tags.iter().cloned())
+      .collect();
+    let tags: Vec<String> = tags.into_iter().collect();
+    assert_eq!(tags, vec!["ai", "detect", "dify", "ollama", "tech"]);
+    assert!(!tags.contains(&"wordpress".to_string()));
+  }
+
+  #[test]
+  fn ai_name_set_sorts_by_name_and_excludes_non_ai() {
+    let templates = [
+      fake_template("ollama", "Ollama", &["detect", "tech", "ollama", "ai"]),
+      fake_template("dify", "Dify", &["detect", "tech", "dify", "ai"]),
+      fake_template("wp", "WordPress", &["cms", "wordpress"]),
+    ];
+    let mut items: Vec<FingerprintName> = templates
+      .iter()
+      .filter(|t| is_ai_template(t))
+      .map(|t| FingerprintName {
+        id: t.id.clone(),
+        name: t.info.name.clone(),
+      })
+      .collect();
+    items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, vec!["Dify", "Ollama"]);
+    assert!(!names.contains(&"WordPress"));
   }
 
   #[test]

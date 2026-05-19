@@ -93,6 +93,8 @@ async fn set_config_api(
   let helper = Helper::new(&config);
   if config.update_fingerprint {
     helper.update_fingerprint().await;
+    // 内置指纹 JSON 已被改写，清空进程内缓存以便重新加载。
+    api_fingerprint::invalidate_builtin_cache();
   }
   if config.update_plugin {
     helper.update_plugins().await;
@@ -117,6 +119,27 @@ async fn get_config_api(
     return HttpResponse::Unauthorized().finish();
   }
   HttpResponse::Ok().json(config.clone())
+}
+
+/// Registers every HTTP endpoint on the application. Shared by both the
+/// `asynq_task` and default builds so the route set has a single source of
+/// truth — adding an endpoint here covers both server variants.
+fn configure_routes(cfg: &mut web::ServiceConfig) {
+  cfg
+    .service(what_web_api)
+    .service(get_config_api)
+    .service(set_config_api)
+    .service(api_fingerprint::list_fingerprints)
+    // `/tags`、`/names` 必须先于动态段 `/{id}` 注册，否则会被其捕获。
+    .service(api_fingerprint::list_fingerprint_tags)
+    .service(api_fingerprint::list_fingerprint_names)
+    .service(api_fingerprint::get_fingerprint)
+    .service(api_fingerprint::create_fingerprint)
+    .service(api_fingerprint::update_fingerprint)
+    .service(api_fingerprint::delete_fingerprint)
+    .service(api_fingerprint::reload_fingerprints)
+    .service(api_fingerprint::import_fingerprints)
+    .service(api_fingerprint::nuclei_scan);
 }
 
 #[cfg(feature = "asynq_task")]
@@ -148,17 +171,7 @@ pub async fn api_server(
       .app_data(web::JsonConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
       .app_data(asynq_client_data.clone())
-      .service(what_web_api)
-      .service(get_config_api)
-      .service(set_config_api)
-      .service(api_fingerprint::list_fingerprints)
-      .service(api_fingerprint::get_fingerprint)
-      .service(api_fingerprint::create_fingerprint)
-      .service(api_fingerprint::update_fingerprint)
-      .service(api_fingerprint::delete_fingerprint)
-      .service(api_fingerprint::reload_fingerprints)
-      .service(api_fingerprint::import_fingerprints)
-      .service(api_fingerprint::nuclei_scan)
+      .configure(configure_routes)
   });
   let (http_server, url) = match &listening_address {
     #[cfg(unix)]
@@ -201,17 +214,7 @@ pub async fn api_server(
       .app_data(web_config.clone())
       .app_data(web::JsonConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
-      .service(what_web_api)
-      .service(get_config_api)
-      .service(set_config_api)
-      .service(api_fingerprint::list_fingerprints)
-      .service(api_fingerprint::get_fingerprint)
-      .service(api_fingerprint::create_fingerprint)
-      .service(api_fingerprint::update_fingerprint)
-      .service(api_fingerprint::delete_fingerprint)
-      .service(api_fingerprint::reload_fingerprints)
-      .service(api_fingerprint::import_fingerprints)
-      .service(api_fingerprint::nuclei_scan)
+      .configure(configure_routes)
   });
   let (http_server, url) = match &listening_address {
     #[cfg(unix)]

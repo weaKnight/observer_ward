@@ -64,7 +64,10 @@ Authorization: Bearer <your-token>
 
 ### 功能接口说明
 
-分页查询已加载的全部指纹（内置 + 自定义），支持按名称、标签、严重度、来源过滤。
+分页查询已加载的指纹，支持按名称、标签、严重度、来源过滤。
+
+> **默认只返回 AI 指纹**（携带 `ai` 标签、由 AI-Infra-Guard 适配导入的指纹）。
+> 如需查询全部指纹（含内置非 AI 指纹），传 `scope=all`。
 
 ### 请求地址
 
@@ -77,7 +80,12 @@ Authorization: Bearer <your-token>
 ### 请求示例
 
 ```bash
-curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=ollama&page=1&size=2' \
+# 默认只返回 AI 指纹
+curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=anythingllm&page=1&size=2' \
+  -H 'Authorization: Bearer your-token'
+
+# 查询全部指纹（含内置非 AI 指纹）
+curl -sS 'http://127.0.0.1:8080/v1/fingerprints?scope=all&page=1&size=50' \
   -H 'Authorization: Bearer your-token'
 ```
 
@@ -91,6 +99,7 @@ curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=ollama&page=1&size=2' \
 | `tag` | string | 否 | - | 按标签精确匹配（指纹的某个 tag 等于该值） |
 | `severity` | string | 否 | - | 按严重度过滤，取值 `unknown`/`info`/`low`/`medium`/`high`/`critical` |
 | `source` | string | 否 | - | 按来源过滤，取值 `builtin` 或 `custom` |
+| `scope` | string | 否 | `ai` | 查询范围，`ai` 仅返回 AI 指纹，`all` 返回全部指纹 |
 | `page` | integer | 否 | 1 | 页码，从 1 开始 |
 | `size` | integer | 否 | 50 | 每页条数，范围 1–200，超出自动截断 |
 
@@ -105,13 +114,13 @@ curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=ollama&page=1&size=2' \
   "size": 2,
   "items": [
     {
-      "id": "ollama",
-      "name": "ollama",
-      "author": ["cn-kali-team"],
-      "tags": ["detect", "tech", "ollama"],
+      "id": "anythingllm",
+      "name": "anythingllm",
+      "author": ["watcherlab"],
+      "tags": ["detect", "tech", "anythingllm", "ai"],
       "severity": "info",
-      "description": null,
-      "source": "builtin"
+      "description": "用于使用任何大语言模型（LLM）与文档对话的AI应用，确保隐私和易用性。",
+      "source": "custom"
     }
   ]
 }
@@ -130,7 +139,7 @@ curl -sS 'http://127.0.0.1:8080/v1/fingerprints?name=ollama&page=1&size=2' \
 | `items[].author` | string[] | 作者列表 |
 | `items[].tags` | string[] | 标签列表 |
 | `items[].severity` | string | 严重度 |
-| `items[].description` | string \| null | 描述，可能为空 |
+| `items[].description` | string \| null | AI 描述内容，AI 指纹取自 AIG 原始 `desc` 字段；个别指纹源数据缺失时为 `null` |
 | `items[].source` | string | 来源，`builtin` 或 `custom` |
 
 ---
@@ -219,7 +228,107 @@ curl -sS http://127.0.0.1:8080/v1/fingerprints/ollama \
 
 ---
 
-## 3. 创建自定义指纹
+## 3. AI 指纹标签查询
+
+### 功能接口说明
+
+返回全部 AI 指纹（携带 `ai` 标签）的标签去重集合，升序排列。可用于前端构造
+标签筛选下拉框。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/tags`
+
+### 请求方式
+
+`GET`
+
+### 请求示例
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/fingerprints/tags \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "total": 5,
+  "tags": ["ai", "anythingllm", "detect", "dify", "tech"]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `total` | integer | 去重后的标签数量 |
+| `tags` | string[] | 升序、去重后的标签集合 |
+
+> 集合包含 AIG 适配统一附加的结构性标签（`detect`、`tech`、`ai`）以及各指纹的
+> product 标签。
+
+---
+
+## 4. AI 指纹名称查询
+
+### 功能接口说明
+
+返回全部 AI 指纹（携带 `ai` 标签）的 id+name 配对列表，按名称（再按 id）升序
+排列、按 id 去重。可用于前端构造指纹名称下拉框 / 选择器：以 `id` 作为 value、
+`name` 作为展示文案，再用 `id` 调用详情接口。
+
+相比 `GET /v1/fingerprints`，本接口不分页、不返回匹配规则，仅供选名场景使用。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/names`
+
+### 请求方式
+
+`GET`
+
+### 请求示例
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/fingerprints/names \
+  -H 'Authorization: Bearer your-token'
+```
+
+### 请求参数说明
+
+无请求参数，无请求体。
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "total": 3,
+  "items": [
+    { "id": "dify", "name": "Dify" },
+    { "id": "ollama", "name": "Ollama" },
+    { "id": "vllm", "name": "vLLM" }
+  ]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `total` | integer | AI 指纹条目数量 |
+| `items` | array | 按名称升序排列的 id+name 配对列表 |
+| `items[].id` | string | 指纹唯一标识，可作下拉框 value、并用于调用详情接口 |
+| `items[].name` | string | 指纹名称，可作下拉框展示文案 |
+
+---
+
+## 5. 创建自定义指纹
 
 ### 功能接口说明
 
@@ -305,7 +414,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints \
 
 ---
 
-## 4. 更新自定义指纹
+## 6. 更新自定义指纹
 
 ### 功能接口说明
 
@@ -382,7 +491,7 @@ curl -sS -X PUT http://127.0.0.1:8080/v1/fingerprints/demo-api-doc \
 
 ---
 
-## 5. 删除自定义指纹
+## 7. 删除自定义指纹
 
 ### 功能接口说明
 
@@ -436,7 +545,7 @@ curl -sS -X DELETE http://127.0.0.1:8080/v1/fingerprints/demo-api-doc \
 
 ---
 
-## 6. 重新加载指纹
+## 8. 重新加载指纹
 
 ### 功能接口说明
 
@@ -478,7 +587,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/reload \
 
 ---
 
-## 7. 导入 AI 指纹（AI-Infra-Guard 适配）
+## 9. 导入 AI 指纹（AI-Infra-Guard 适配）
 
 ### 功能接口说明
 
@@ -603,7 +712,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/import \
 
 ---
 
-## 8. 基于指纹的 Nuclei 定向扫描
+## 10. 基于指纹的 Nuclei 定向扫描
 
 ### 功能接口说明
 
@@ -744,11 +853,13 @@ curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
-| 1 | GET | `/v1/fingerprints` | 指纹分页列表 |
-| 2 | GET | `/v1/fingerprints/{id}` | 指纹详情 |
-| 3 | POST | `/v1/fingerprints` | 创建自定义指纹 |
-| 4 | PUT | `/v1/fingerprints/{id}` | 更新自定义指纹 |
-| 5 | DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
-| 6 | POST | `/v1/fingerprints/reload` | 重新加载指纹并重建引擎 |
-| 7 | POST | `/v1/fingerprints/import` | 导入 AI 指纹（AI-Infra-Guard 适配） |
-| 8 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
+| 1 | GET | `/v1/fingerprints` | 指纹分页列表（默认仅 AI 指纹，`scope=all` 查全部） |
+| 2 | GET | `/v1/fingerprints/tags` | AI 指纹标签去重集合 |
+| 3 | GET | `/v1/fingerprints/names` | AI 指纹 id+name 配对列表 |
+| 4 | GET | `/v1/fingerprints/{id}` | 指纹详情 |
+| 5 | POST | `/v1/fingerprints` | 创建自定义指纹 |
+| 6 | PUT | `/v1/fingerprints/{id}` | 更新自定义指纹 |
+| 7 | DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
+| 8 | POST | `/v1/fingerprints/reload` | 重新加载指纹并重建引擎 |
+| 9 | POST | `/v1/fingerprints/import` | 导入 AI 指纹（AI-Infra-Guard 适配） |
+| 10 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |

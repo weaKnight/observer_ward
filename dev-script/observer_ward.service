@@ -1,0 +1,22 @@
+[Unit]
+Description=observer_ward fingerprint management & nuclei scan API
+Documentation=https://github.com/weaKnight/observer_ward
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# token 从独立文件读取，避免明文写入 unit 文件
+ExecStart=/bin/sh -c '/usr/local/bin/observer_ward \
+  --api-server 0.0.0.0:18443 \
+  --config-dir /root/.config/observer_ward \
+  --token "$(cat /root/.config/observer_ward/.api_token)"'
+WorkingDirectory=/root/.config/observer_ward
+Restart=on-failure
+RestartSec=5
+# 日志交由 journald 收集：journalctl -u observer_ward -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

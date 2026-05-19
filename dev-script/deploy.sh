@@ -5,6 +5,9 @@
 # 覆盖四部分：① 二进制 ② 指纹（内置 + AI 指纹）③ 凭证（API token）
 # ④ 自启动服务（systemd）。脚本幂等，可重复执行。
 #
+# 导入 AI 指纹前，会自动从内置指纹 JSON 中剔除与 AIG 同名的 id，使这些 AI
+# 产品改由 AIG 适配产物（带 `ai` 标签的 custom 指纹）提供，而非停留在内置。
+#
 # 用法:
 #   sudo ./dev-script/deploy.sh                 # 构建并完整部署
 #   sudo DO_BUILD=0 ./dev-script/deploy.sh      # 跳过构建，用已有 release 二进制
@@ -34,6 +37,84 @@ PORT="${BIND_ADDR##*:}"
 log()  { printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# 导入 AIG 前，从内置指纹 JSON 中剔除与 AIG 快照同名的指纹 id。
+# AIG 适配产物带 `ai` 标签、以 custom 形式统一管理；若其 id 与内置指纹重名，
+# import 阶段会因「内置只读」被跳过，使该 AI 产品停留在内置且缺 `ai` 标签。
+# 幂等：无可剔除项时不产生备份；缺 python3 时降级跳过（不致命）。
+prune_builtin_aig_collisions() {
+  local builtin="${CONFIG_DIR}/web_fingerprint_v4.json"
+  if [ ! -f "$builtin" ]; then
+    log "内置指纹 JSON 不存在，无需剔除同名 id"
+    return 0
+  fi
+  if ! command -v python3 >/dev/null; then
+    warn "未找到 python3，跳过内置同名 id 剔除（同名 AIG 指纹仍会在 import 时被跳过）"
+    return 0
+  fi
+  python3 - "$builtin" "$AIG_SNAPSHOT" <<'PY'
+import sys, os, re, json, shutil, time
+
+builtin_path, snapshot = sys.argv[1], sys.argv[2]
+
+# 复现 observer_ward/src/aig.rs::sanitize_id —— 由 info.name 推导 AIG 指纹 id。
+# 若该 Rust 函数的规则变更，此处需同步。
+def sanitize_id(name):
+    out, prev_dash = [], False
+    for c in name.strip().lower():
+        if (c.isascii() and c.isalnum()) or c in ('_', '.', ':'):
+            out.append(c); prev_dash = False
+        elif (c.isspace() or c in ('/', '-')) and not prev_dash and out:
+            out.append('-'); prev_dash = True
+    return ''.join(out).rstrip('-')
+
+# 行解析提取 info.name，避免依赖 PyYAML。AIG 文件中带缩进的 `name:` 仅出现在
+# info 块下（http/version/extractor 规则均无 name 字段）。
+def aig_name(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                m = re.match(r'\s+name:\s*(.+?)\s*$', line.rstrip('\n'))
+                if m:
+                    v = m.group(1)
+                    if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+                        v = v[1:-1]
+                    return v
+    except OSError:
+        return None
+    return None
+
+files = []
+if os.path.isdir(snapshot):
+    for root, _, fs in os.walk(snapshot):
+        files += [os.path.join(root, fn) for fn in fs
+                  if fn.endswith(('.yaml', '.yml'))]
+elif snapshot.endswith(('.yaml', '.yml')):
+    files = [snapshot]
+
+aig_ids = {sid for sid in (sanitize_id(aig_name(fp) or '') for fp in files) if sid}
+if not aig_ids:
+    print('[prune] 未从 AIG 快照解析到任何指纹 id，跳过剔除')
+    sys.exit(0)
+
+with open(builtin_path, encoding='utf-8') as f:
+    data = json.load(f)
+before = len(data)
+kept = [t for t in data if t.get('id') not in aig_ids]
+removed = before - len(kept)
+
+if removed == 0:
+    print(f'[prune] 内置指纹无与 AIG 同名的 id（共 {before} 条），跳过')
+    sys.exit(0)
+
+bak = builtin_path + '.bak-' + time.strftime('%Y%m%d-%H%M%S')
+shutil.copy2(builtin_path, bak)
+with open(builtin_path, 'w', encoding='utf-8') as f:
+    json.dump(kept, f, ensure_ascii=False, separators=(',', ':'))
+print(f'[prune] 已剔除 {removed} 条与 AIG 同名的内置指纹'
+      f'（{before} -> {len(kept)}）；备份: {bak}')
+PY
+}
 
 # ── 0. 预检 ────────────────────────────────────────────────────────────────
 [ "$(id -u)" -eq 0 ] || die "需要 root 权限运行（写 /usr/local/bin 与 systemd 单元）"
@@ -89,6 +170,9 @@ TOKEN="$(cat "$TOKEN_FILE")"
 
 # ── 6. AI 指纹导入（AI-Infra-Guard 适配）──────────────────────────────────
 if [ -e "$AIG_SNAPSHOT" ]; then
+  log "剔除内置指纹中与 AIG 同名的 id ..."
+  prune_builtin_aig_collisions \
+    || warn "内置同名 id 剔除失败，继续导入（同名指纹可能被 import 跳过）"
   log "导入 AI 指纹（--import-aig ${AIG_SNAPSHOT}）..."
   "$BIN_DST" --import-aig "$AIG_SNAPSHOT" --config-dir "$CONFIG_DIR" \
     || warn "AI 指纹导入过程有报错，请查看上方日志"
