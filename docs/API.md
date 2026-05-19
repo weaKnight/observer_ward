@@ -1,7 +1,7 @@
 # observer_ward 指纹管理与 Nuclei 扫描接口文档
 
-本文档描述 observer_ward API server 中**指纹管理**与**基于指纹的 Nuclei 定向
-扫描**相关接口，供前端与第三方系统对接使用。
+本文档描述 observer_ward API server 中**指纹管理**、**指纹识别扫描**与
+**基于指纹的 Nuclei 定向扫描**相关接口，供前端与第三方系统对接使用。
 
 ## 通用说明
 
@@ -962,6 +962,136 @@ curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
 
 ---
 
+## 12. 指纹识别扫描
+
+### 功能接口说明
+
+对目标主动发起请求并做技术栈 / 产品指纹识别，是 observer_ward 的核心扫描接口。
+
+可通过**可选 query 参数 `scope`** 选择匹配引擎使用的指纹范围：
+
+- `scope=ai`（**默认**）：只使用携带 `ai` 标签的 AI 指纹，扫描更快、聚焦 AI 资产。
+- `scope=all`：使用全部指纹（内置 + 自定义）。
+
+> 不带 `scope` 参数时按默认值 `ai` 处理；请求体 schema 不变。
+> 服务端启动若带 `--no-builtin-fingerprint`，引擎本就只装载 AI 指纹，
+> 此时 `scope=all` 与 `scope=ai` 等价。
+
+支持两种结果返回方式：
+
+- **同步模式**（默认）：阻塞至扫描完成，结果在响应体中返回。
+- **Webhook 异步模式**：请求体带 `webhook` 字段时立即返回 `200`，
+  扫描完成后将结果 POST 到该回调地址。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/observer_ward`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+默认（只扫 AI 指纹）：
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/observer_ward \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{"target": ["http://192.168.1.70:11434/"]}'
+```
+
+显式使用全部指纹：
+
+```bash
+curl -sS -X POST 'http://127.0.0.1:8080/v1/observer_ward?scope=all' \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/json' \
+  -d '{"target": ["http://192.168.1.70:11434/"], "timeout": 10}'
+```
+
+### 请求参数说明
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `scope` | string | 否 | `ai` | 指纹范围，`ai` 或 `all`；非法值返回 `400` |
+
+**请求体**为 JSON 对象，常用字段如下（其余字段不在 API 模式下生效）：
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `target` | string[] | 是 | - | 扫描目标，支持 `http(s)://host`、`host:port`、`tcp://host:port` |
+| `timeout` | number | 否 | `10` | 单请求超时（秒） |
+| `thread` | number | 否 | CPU 核数×4 | 并发数（跨目标 worker，同时也是单目标内子路径探测的并发上限） |
+| `ir` | boolean | 否 | `false` | 响应中附带请求 / 响应原文 |
+| `ic` | boolean | 否 | `false` | 响应中附带证书信息 |
+| `webhook` | string | 否 | - | 结果回调地址；提供时转为异步模式 |
+| `webhook-auth` | string | 否 | - | 回调请求的 `Authorization` 头 |
+
+> `mode`、`proxy`、`plugin`、`nuclei-args` 以服务端启动配置为准，请求体内传入会被忽略。
+
+### 响应示例
+
+同步模式 `200 OK`：
+
+```json
+{
+  "results": [
+    {
+      "task_id": null,
+      "target": "http://192.168.1.70:11434/",
+      "matched": [
+        {
+          "base_url": "http://192.168.1.70:11434/",
+          "result": {
+            "title": ["Ollama"],
+            "length": 17,
+            "status": 200,
+            "favicon": [],
+            "name": ["ollama"],
+            "fingerprints": [
+              { "name": "ollama", "version": "", "confidence": 100 }
+            ]
+          }
+        }
+      ],
+      "success": true
+    }
+  ]
+}
+```
+
+Webhook 异步模式：立即返回 `200 OK`（空响应体），扫描结果随后 POST 到 `webhook`。
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `results` | array | 每个目标一条 `FingerprintResult` |
+| `results[].task_id` | string\|null | 任务 id（队列模式下有值，HTTP 同步调用为 `null`） |
+| `results[].target` | string | 被扫描的目标 |
+| `results[].matched` | array | 按 `base_url`（含子路径）分组的识别结果 |
+| `results[].matched[].base_url` | string | 该组结果对应的 URL |
+| `results[].matched[].result.title` | string[] | 页面标题集合 |
+| `results[].matched[].result.status` | number | HTTP 状态码 |
+| `results[].matched[].result.name` | string[] | 命中的指纹名称简表 |
+| `results[].matched[].result.fingerprints` | array | 详细指纹匹配结果 |
+| `results[].matched[].result.favicon` | array | favicon 哈希（mmh3 / md5） |
+| `results[].success` | boolean | 该目标是否扫描成功 |
+| `results[].error` | string | 失败原因（成功时不返回） |
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | `scope` 取值非法（非 `ai` / `all`） | actix 提取错误文本 |
+| 401 | token 校验失败 | 空 |
+
+---
+
 ## 附录：端点速查
 
 | # | 方法 | 路径 | 用途 |
@@ -977,3 +1107,4 @@ curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
 | 9 | POST | `/v1/fingerprints/import` | 导入 AI 指纹（AI-Infra-Guard 适配） |
 | 10 | POST | `/v1/fingerprints/upload` | 上传原生格式指纹 YAML（支持多文档） |
 | 11 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
+| 12 | POST | `/v1/observer_ward` | 指纹识别扫描（`scope=ai` 默认 / `all`） |

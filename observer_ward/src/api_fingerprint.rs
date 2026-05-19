@@ -270,16 +270,16 @@ fn collect_with_source(
   (all, custom_ids)
 }
 
-/// 扫描指纹范围：`all` = 引擎装载的全部指纹，`ai` = 仅携带 `ai` 标签的 AI 指纹。
-/// 作为 `POST /v1/observer_ward` 的可选 query 参数 `scope`，缺省为 `all`，与原行为一致。
+/// 扫描指纹范围：`ai` = 仅携带 `ai` 标签的 AI 指纹，`all` = 引擎装载的全部指纹。
+/// 作为 `POST /v1/observer_ward` 的可选 query 参数 `scope`，缺省为 `ai`（默认只扫 AI 指纹）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScanScope {
-  /// 全部指纹（内置 + 自定义）。
+  /// 仅 AI 指纹（携带 `ai` 标签）。默认值。
   #[default]
-  All,
-  /// 仅 AI 指纹（携带 `ai` 标签）。
   Ai,
+  /// 全部指纹（内置 + 自定义）。
+  All,
 }
 
 /// API Server 持有的双指纹聚类集：扫描请求按 [`ScanScope`] 选其一。

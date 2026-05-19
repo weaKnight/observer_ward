@@ -22,11 +22,10 @@ struct APIFingerprintResult {
   pub results: Vec<FingerprintResult>,
 }
 
-/// `POST /v1/observer_ward` 的可选 query 参数。不传时全部取默认值，
-/// 等价于原接口行为，故对既有调用方完全兼容。
+/// `POST /v1/observer_ward` 的可选 query 参数。请求体 schema 不变。
 #[derive(serde::Deserialize)]
 struct ScanQuery {
-  /// 指纹范围：`all`（默认，内置 + 自定义全部指纹）或 `ai`（仅 `ai` 标签指纹）。
+  /// 指纹范围：`ai`（默认，仅 `ai` 标签指纹）或 `all`（内置 + 自定义全部指纹）。
   #[serde(default)]
   scope: api_fingerprint::ScanScope,
 }
@@ -61,7 +60,7 @@ async fn what_web_api(
   config.proxy = cli_config.proxy.clone();
   config.nuclei_args = cli_config.nuclei_args.clone();
   let webhook = config.webhook.is_some();
-  // 按可选 query 参数 scope 选择指纹范围；缺省 all，与原行为一致。
+  // 按可选 query 参数 scope 选择指纹范围；缺省 ai（只扫 AI 指纹）。
   let cl = cl.snapshot(query.scope);
 
   // Create runner with unified interface
