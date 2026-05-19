@@ -5,7 +5,7 @@ name: offline-build
 on:
   push:
     branches:
-      - feat/aig-fingerprint-import
+      - feat/ai-fingerprint-names-api
     paths:
       - '.github/workflows/offline-build.yml'
       - 'engine/**'
