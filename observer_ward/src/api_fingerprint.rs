@@ -497,6 +497,21 @@ fn write_custom_template(
   Ok(path)
 }
 
+/// 校验并将模板落盘为自定义指纹，错误以文本返回。
+///
+/// 供批量上传逐条上报失败原因——与 [`write_custom_template`] 不同，后者直接
+/// 产出 `HttpResponse`，只适用于单条 CRUD 接口。
+fn store_custom_template(config_dir: &Path, template: &mut Template) -> Result<PathBuf, String> {
+  validate_id(&template.id)?;
+  template
+    .compile()
+    .map_err(|e| format!("invalid template: {e}"))?;
+  let path = custom_path(config_dir, &template.id)?;
+  let yaml = serde_yaml::to_string(template).map_err(|e| format!("serialize yaml: {e}"))?;
+  fs::write(&path, yaml).map_err(|e| format!("write file: {e}"))?;
+  Ok(path)
+}
+
 #[post("/v1/fingerprints")]
 pub async fn create_fingerprint(
   token: web::Data<TokenAuth>,
@@ -772,6 +787,179 @@ pub async fn import_fingerprints(
     None
   };
   info!("AIG import: {imported} imported, {skipped} skipped, {failed} failed");
+
+  HttpResponse::Ok().json(serde_json::json!({
+    "imported": imported,
+    "skipped": skipped,
+    "failed": failed,
+    "optimized_probes": optimized_probes,
+    "results": items,
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// Native template YAML upload
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct UploadQuery {
+  /// 是否覆盖同名的已有自定义指纹，默认 false。
+  #[serde(default)]
+  pub overwrite: bool,
+}
+
+/// Uploads observer_ward-native `Template` YAML and persists each document as a
+/// custom fingerprint, then rebuilds the matching engine.
+///
+/// 与 [`import_fingerprints`] 的区别：本接口**不做 DSL 适配**，请求体必须已是
+/// 本工具结构化的 `Template` 格式。请求体直接是 YAML 原文（支持 `---` 分隔的
+/// 多文档），便于 `curl --data-binary @file.yaml` 直传指纹文件。
+#[post("/v1/fingerprints/upload")]
+pub async fn upload_fingerprints(
+  token: web::Data<TokenAuth>,
+  auth: BearerAuth,
+  cli_config: web::Data<ObserverWardConfig>,
+  cl: web::Data<RwLock<ClusterType>>,
+  query: web::Query<UploadQuery>,
+  body: web::Bytes,
+) -> impl Responder {
+  if !validator(token, auth) {
+    return HttpResponse::Unauthorized().finish();
+  }
+  let overwrite = query.into_inner().overwrite;
+  let content = match std::str::from_utf8(&body) {
+    Ok(s) => s,
+    Err(_) => {
+      return err_json(
+        actix_web::http::StatusCode::BAD_REQUEST,
+        "request body is not valid UTF-8",
+      );
+    }
+  };
+  if content.trim().is_empty() {
+    return err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      "request body is empty",
+    );
+  }
+  let config = cli_config.get_ref();
+  let (existing, custom_ids) = collect_with_source(config);
+  let builtin_ids: HashSet<String> = existing
+    .iter()
+    .filter(|(_, s)| *s == FingerprintSource::Builtin)
+    .map(|(t, _)| t.id.clone())
+    .collect();
+
+  let mut items: Vec<ImportItem> = Vec::new();
+  let (mut imported, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+  // 同一请求内已写盘的 id，防止多文档间互相静默覆盖。
+  let mut written: HashSet<String> = HashSet::new();
+
+  for (idx, doc) in serde_yaml::Deserializer::from_str(content).enumerate() {
+    let source = format!("document #{}", idx + 1);
+    let value = match serde_yaml::Value::deserialize(doc) {
+      Ok(v) => v,
+      Err(e) => {
+        failed += 1;
+        items.push(ImportItem {
+          source,
+          id: None,
+          status: "failed",
+          path: None,
+          warnings: Vec::new(),
+          message: Some(format!("yaml parse failed: {e}")),
+        });
+        continue;
+      }
+    };
+    // `---` 结尾或纯注释会产出空文档，静默跳过、不计入任何计数。
+    if value.is_null() {
+      continue;
+    }
+    let mut template: Template = match serde_yaml::from_value(value) {
+      Ok(t) => t,
+      Err(e) => {
+        failed += 1;
+        items.push(ImportItem {
+          source,
+          id: None,
+          status: "failed",
+          path: None,
+          warnings: Vec::new(),
+          message: Some(format!("not a valid template: {e}")),
+        });
+        continue;
+      }
+    };
+    let id = template.id.clone();
+    // 内置指纹只读，不允许被上传覆盖。
+    if builtin_ids.contains(&id) && !custom_ids.contains(&id) {
+      skipped += 1;
+      items.push(ImportItem {
+        source,
+        id: Some(id),
+        status: "skipped",
+        path: None,
+        warnings: Vec::new(),
+        message: Some("id collides with a built-in fingerprint".into()),
+      });
+      continue;
+    }
+    if (custom_ids.contains(&id) || written.contains(&id)) && !overwrite {
+      skipped += 1;
+      items.push(ImportItem {
+        source,
+        id: Some(id),
+        status: "skipped",
+        path: None,
+        warnings: Vec::new(),
+        message: Some("custom fingerprint already exists (set overwrite=true)".into()),
+      });
+      continue;
+    }
+    match store_custom_template(&config.config_dir, &mut template) {
+      Ok(path) => {
+        imported += 1;
+        written.insert(template.id.clone());
+        items.push(ImportItem {
+          source,
+          id: Some(template.id),
+          status: "imported",
+          path: Some(path.to_string_lossy().into_owned()),
+          warnings: Vec::new(),
+          message: None,
+        });
+      }
+      Err(e) => {
+        failed += 1;
+        items.push(ImportItem {
+          source,
+          id: Some(template.id),
+          status: "failed",
+          path: None,
+          warnings: Vec::new(),
+          message: Some(e),
+        });
+      }
+    }
+  }
+
+  if items.is_empty() {
+    return err_json(
+      actix_web::http::StatusCode::BAD_REQUEST,
+      "no fingerprint document found in request body",
+    );
+  }
+
+  let optimized_probes = if imported > 0 {
+    match rebuild_cluster(config, &cl) {
+      Ok(count) => Some(count),
+      Err(e) => return err_json(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+  } else {
+    None
+  };
+  info!("YAML upload: {imported} imported, {skipped} skipped, {failed} failed");
 
   HttpResponse::Ok().json(serde_json::json!({
     "imported": imported,
@@ -1141,6 +1329,34 @@ mod tests {
     let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, vec!["Dify", "Ollama"]);
     assert!(!names.contains(&"WordPress"));
+  }
+
+  #[test]
+  fn store_custom_template_round_trips_and_rejects_bad_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ok = fake_template("upload-demo", "Upload Demo", &["demo"]);
+    let path = store_custom_template(dir.path(), &mut ok).unwrap();
+    assert!(path.starts_with(dir.path()));
+    let loaded = load_custom_templates(dir.path());
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].id, "upload-demo");
+
+    let mut bad = fake_template("../escape", "Bad", &[]);
+    assert!(store_custom_template(dir.path(), &mut bad).is_err());
+  }
+
+  #[test]
+  fn upload_yaml_splits_multiple_documents() {
+    let yaml = format!(
+      "{}\n---\n{}\n---\n",
+      serde_yaml::to_string(&fake_template("doc-a", "Doc A", &["ai"])).unwrap(),
+      serde_yaml::to_string(&fake_template("doc-b", "Doc B", &["ai"])).unwrap(),
+    );
+    let docs: Vec<_> = serde_yaml::Deserializer::from_str(&yaml)
+      .filter_map(|d| serde_yaml::Value::deserialize(d).ok())
+      .filter(|v| !v.is_null())
+      .collect();
+    assert_eq!(docs.len(), 2, "trailing '---' must not yield an extra doc");
   }
 
   #[test]

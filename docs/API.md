@@ -718,7 +718,114 @@ curl -sS -X POST http://127.0.0.1:8080/v1/fingerprints/import \
 
 ---
 
-## 10. 基于指纹的 Nuclei 定向扫描
+## 10. 上传指纹 YAML（原生格式）
+
+### 功能接口说明
+
+直接上传 **observer_ward 原生 `Template` 格式**的指纹 YAML 文件，逐条校验后落盘
+为自定义指纹，随后重建匹配引擎。
+
+与 `POST /v1/fingerprints/import` 的区别：
+
+- `import` 接收 **AI-Infra-Guard 格式**并自动适配，请求体是包裹了 `content`
+  字段的 JSON；
+- 本接口**不做任何 DSL 适配**，请求体即 YAML 原文，方便用
+  `curl --data-binary @file.yaml` 直传文件。支持以 `---` 分隔的多文档。
+
+落盘后的指纹来源为 `custom`。是否携带 `ai` 标签取决于 YAML 自身的 `info.tags`。
+
+### 请求地址
+
+`http://127.0.0.1:8080/v1/fingerprints/upload`
+
+### 请求方式
+
+`POST`
+
+### 请求示例
+
+```bash
+# 直传单个指纹文件
+curl -sS -X POST 'http://127.0.0.1:8080/v1/fingerprints/upload' \
+  -H 'Authorization: Bearer your-token' \
+  -H 'Content-Type: application/x-yaml' \
+  --data-binary @ollama.yaml
+
+# 覆盖同名的已有自定义指纹
+curl -sS -X POST 'http://127.0.0.1:8080/v1/fingerprints/upload?overwrite=true' \
+  -H 'Authorization: Bearer your-token' \
+  --data-binary @ollama.yaml
+```
+
+### 请求参数说明
+
+请求体为 YAML 原文（`Content-Type` 不限）。
+
+| 参数 | 位置 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `overwrite` | query | boolean | 否 | `false` | 是否覆盖同名的已有自定义指纹 |
+| 请求体 | body | yaml | 是 | - | 原生 `Template` 指纹 YAML，支持 `---` 分隔的多文档，上限 1MB |
+
+### 响应示例
+
+`200 OK`
+
+```json
+{
+  "imported": 1,
+  "skipped": 1,
+  "failed": 1,
+  "optimized_probes": 35,
+  "results": [
+    {
+      "source": "document #1",
+      "id": "ollama",
+      "status": "imported",
+      "path": "/root/.config/observer_ward/custom_fingerprints/ollama.yaml"
+    },
+    {
+      "source": "document #2",
+      "id": "wordpress",
+      "status": "skipped",
+      "message": "id collides with a built-in fingerprint"
+    },
+    {
+      "source": "document #3",
+      "status": "failed",
+      "message": "not a valid template: missing field `info`"
+    }
+  ]
+}
+```
+
+### 响应结果说明
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `imported` | integer | 成功落盘的指纹数 |
+| `skipped` | integer | 因 id 冲突而跳过的指纹数 |
+| `failed` | integer | 解析或校验失败的指纹数 |
+| `optimized_probes` | integer \| null | 有指纹落盘时为重建后的优化探针数，否则为 `null` |
+| `results` | array | 每个 YAML 文档的处理结果 |
+| `results[].source` | string | 来源标识，为 `document #N` |
+| `results[].id` | string | 指纹 id（解析失败时缺省） |
+| `results[].status` | string | `imported` / `skipped` / `failed` |
+| `results[].path` | string | 落盘路径，仅 `imported` 时存在 |
+| `results[].message` | string | `skipped` / `failed` 的原因说明 |
+
+> 本接口为批量部分成功语义：只要请求体非空且至少包含一个 YAML 文档，即返回
+> `200`，逐条结果见 `results`。`skipped` 包含两种情况：与**内置指纹** id 冲突
+> （内置只读，不可覆盖），或与已有**自定义指纹**冲突且未设 `overwrite=true`。
+
+### 错误响应
+
+| 状态码 | 场景 | 响应体 |
+| --- | --- | --- |
+| 400 | 请求体为空 / 非 UTF-8 / 不含任何 YAML 文档 | `{"message":"..."}` |
+
+---
+
+## 11. 基于指纹的 Nuclei 定向扫描
 
 ### 功能接口说明
 
@@ -868,4 +975,5 @@ curl -sS -X POST http://127.0.0.1:8080/v1/scan/nuclei \
 | 7 | DELETE | `/v1/fingerprints/{id}` | 删除自定义指纹 |
 | 8 | POST | `/v1/fingerprints/reload` | 重新加载指纹并重建引擎 |
 | 9 | POST | `/v1/fingerprints/import` | 导入 AI 指纹（AI-Infra-Guard 适配） |
-| 10 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |
+| 10 | POST | `/v1/fingerprints/upload` | 上传原生格式指纹 YAML（支持多文档） |
+| 11 | POST | `/v1/scan/nuclei` | 基于指纹的 Nuclei 定向扫描 |

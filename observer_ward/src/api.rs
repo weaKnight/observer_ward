@@ -141,6 +141,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
     .service(api_fingerprint::delete_fingerprint)
     .service(api_fingerprint::reload_fingerprints)
     .service(api_fingerprint::import_fingerprints)
+    .service(api_fingerprint::upload_fingerprints)
     .service(api_fingerprint::nuclei_scan);
 }
 
@@ -170,6 +171,8 @@ pub async fn api_server(
       .app_data(token_auth.clone())
       .app_data(web_config.clone())
       .app_data(web::JsonConfig::default().limit(1024 * 1024))
+      // `web::Bytes` 默认上限仅 256KB，指纹 YAML 上传放宽到与 JSON 一致。
+      .app_data(web::PayloadConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
       .app_data(asynq_client_data.clone())
       .configure(configure_routes)
@@ -213,6 +216,8 @@ pub async fn api_server(
       .app_data(token_auth.clone())
       .app_data(web_config.clone())
       .app_data(web::JsonConfig::default().limit(1024 * 1024))
+      // `web::Bytes` 默认上限仅 256KB，指纹 YAML 上传放宽到与 JSON 一致。
+      .app_data(web::PayloadConfig::default().limit(1024 * 1024))
       .app_data(cluster_templates.clone())
       .configure(configure_routes)
   });
