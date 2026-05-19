@@ -12,6 +12,7 @@
 #   sudo ./dev-script/deploy.sh                 # 构建并完整部署
 #   sudo DO_BUILD=0 ./dev-script/deploy.sh      # 跳过构建，用已有 release 二进制
 #   sudo AIG_SNAPSHOT=/path/to/aig ./deploy.sh  # 指定 AIG 指纹快照目录
+#   sudo NO_BUILTIN_FP=1 ./deploy.sh            # 匹配引擎只用 AI 指纹，跳过内置指纹库
 #
 set -euo pipefail
 
@@ -27,6 +28,7 @@ AIG_SNAPSHOT="${AIG_SNAPSHOT:-/watcherlab/safebench/data/fingerprints/aig-snapsh
 DO_BUILD="${DO_BUILD:-1}"          # 1=cargo build --release，0=用已有二进制
 DO_UPDATE_FP="${DO_UPDATE_FP:-1}"  # 1=内置指纹缺失时联网更新，0=跳过
 BUILTIN_FP_SRC="${BUILTIN_FP_SRC:-}"  # 内置指纹离线副本路径（离线部署用），留空则不启用
+NO_BUILTIN_FP="${NO_BUILTIN_FP:-0}"  # 1=匹配引擎只装载 AI 自定义指纹，跳过内置指纹库
 
 UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 # 默认用仓库内构建产物；远程部署等无仓库场景可用 BUILT_BIN 直接指定已有二进制。
@@ -181,6 +183,12 @@ else
 fi
 
 # ── 7. 自启动服务（systemd 单元）──────────────────────────────────────────
+# NO_BUILTIN_FP=1 时为服务追加 --no-builtin-fingerprint，匹配引擎跳过内置指纹库。
+NO_BUILTIN_ARG=""
+if [ "$NO_BUILTIN_FP" = "1" ]; then
+  NO_BUILTIN_ARG="--no-builtin-fingerprint "
+  log "匹配引擎将只装载 AI 自定义指纹（--no-builtin-fingerprint）"
+fi
 log "写入 systemd 单元 -> ${UNIT_FILE}"
 cat > "$UNIT_FILE" <<EOF
 [Unit]
@@ -196,7 +204,7 @@ User=${RUN_USER}
 ExecStart=/bin/sh -c '${BIN_DST} \\
   --api-server ${BIND_ADDR} \\
   --config-dir ${CONFIG_DIR} \\
-  --token "\$(cat ${TOKEN_FILE})"'
+  ${NO_BUILTIN_ARG}--token "\$(cat ${TOKEN_FILE})"'
 WorkingDirectory=${CONFIG_DIR}
 Restart=on-failure
 RestartSec=5

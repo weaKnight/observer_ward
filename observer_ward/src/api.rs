@@ -85,6 +85,7 @@ async fn set_config_api(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   config: web::Json<ObserverWardConfig>,
+  cli_config: web::Data<ObserverWardConfig>,
   cl: web::Data<RwLock<ClusterType>>,
 ) -> impl Responder {
   if !validator(token, auth) {
@@ -100,7 +101,8 @@ async fn set_config_api(
     helper.update_plugins().await;
   }
   if let Ok(mut cl) = cl.write() {
-    let templates = config.templates();
+    // 经 engine_templates 统一装载：含自定义指纹，并遵循 --no-builtin-fingerprint。
+    let templates = api_fingerprint::engine_templates(cli_config.get_ref());
     info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
     let new_cl = cluster_templates(&templates);
     info!("{}optimized probes: {}", Emoji("🚀", ""), new_cl.count());
@@ -151,8 +153,7 @@ pub async fn api_server(
   if let Err(e) = api_fingerprint::ensure_custom_dir(&config.config_dir) {
     error!("custom fingerprints dir init failed: {e}");
   }
-  let mut templates = config.templates();
-  templates.extend(api_fingerprint::load_custom_templates(&config.config_dir));
+  let templates = api_fingerprint::engine_templates(&config);
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
   let cl = cluster_templates(&templates);
   info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());
@@ -196,8 +197,7 @@ pub async fn api_server(
   if let Err(e) = api_fingerprint::ensure_custom_dir(&config.config_dir) {
     error!("custom fingerprints dir init failed: {e}");
   }
-  let mut templates = config.templates();
-  templates.extend(api_fingerprint::load_custom_templates(&config.config_dir));
+  let templates = api_fingerprint::engine_templates(&config);
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
   let cl = cluster_templates(&templates);
   info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());

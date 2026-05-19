@@ -14,6 +14,12 @@ observer_ward --api-server 127.0.0.1:8080 --token <your-token> --config-dir <dir
 - `--api-server`：监听地址，形如 `127.0.0.1:8080`，也支持 unix socket 路径。
 - `--token`：Bearer 鉴权令牌；不传时启动会自动生成一个随机 token。
 - `--config-dir`：配置目录，自定义指纹存放于其下 `custom_fingerprints/` 子目录。
+- `--no-builtin-fingerprint`：可选开关。开启后**匹配引擎只装载自定义指纹**
+  （即 AIG 适配导入的 AI 指纹），跳过 3000+ 条内置指纹库——识别只针对 AI 资产、
+  速度更快。不传时行为不变（内置 + 自定义）。
+
+> `--no-builtin-fingerprint` 只影响指纹**匹配引擎**（识别接口与 Nuclei 自动识别）。
+> 指纹管理接口不受影响：`GET /v1/fingerprints?scope=all` 仍可查看内置指纹。
 
 ### 请求地址
 

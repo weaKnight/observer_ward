@@ -275,6 +275,10 @@ pub struct ObserverWardConfig {
   #[argh(option)]
   #[serde(skip)]
   pub api_server: Option<UnixSocketAddr>,
+  /// api server: only load custom fingerprints into the match engine, skip the built-in library
+  #[argh(switch)]
+  #[serde(skip)]
+  pub no_builtin_fingerprint: bool,
   #[cfg(feature = "mitm")]
   /// start a MITM proxy server (ex:127.0.0.1:1080)
   #[argh(option)]

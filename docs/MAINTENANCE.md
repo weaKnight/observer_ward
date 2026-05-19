@@ -117,6 +117,8 @@ observer_ward \
 - `--api-server 0.0.0.0:18443`：监听所有网卡的 18443 端口；仅本机访问改为 `127.0.0.1:18443`。
 - `--config-dir`：指纹与自定义指纹（`custom_fingerprints/`）所在目录。
 - `--token`：Bearer 鉴权令牌，此处从权限 600 的 `.api_token` 文件读取。
+- `--no-builtin-fingerprint`（可选）：匹配引擎只装载 AI 自定义指纹、跳过内置指纹库。
+  用 `deploy.sh` 部署时传 `NO_BUILTIN_FP=1` 即可自动写入该参数。
 
 后台运行（非 systemd 场景）：
 

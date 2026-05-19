@@ -148,6 +148,20 @@ fn all_templates(config: &ObserverWardConfig) -> Vec<Template> {
   t
 }
 
+/// 装入匹配引擎（ClusterType）的模板集合，是引擎装载的唯一来源。
+///
+/// `--no-builtin-fingerprint` 开启时跳过内置指纹库，引擎只装载自定义指纹
+/// （即 AIG 适配导入的 AI 指纹）；关闭时为内置 + 自定义，与原行为一致。
+pub fn engine_templates(config: &ObserverWardConfig) -> Vec<Template> {
+  let mut t: Vec<Template> = if config.no_builtin_fingerprint {
+    Vec::new()
+  } else {
+    builtin_templates(config).as_ref().clone()
+  };
+  t.extend(load_custom_templates(&config.config_dir));
+  t
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FingerprintSource {
@@ -261,7 +275,7 @@ fn rebuild_cluster(
   config: &ObserverWardConfig,
   cl: &web::Data<RwLock<ClusterType>>,
 ) -> Result<usize, String> {
-  let templates = all_templates(config);
+  let templates = engine_templates(config);
   let new_cl = cluster_templates(&templates);
   let count = new_cl.count();
   match cl.write() {
