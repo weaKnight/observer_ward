@@ -2,16 +2,13 @@ use crate::api_fingerprint;
 use crate::cli::{ObserverWardConfig, UnixSocketAddr};
 use crate::helper::Helper;
 use crate::runner::ObserverWardRunner;
-use crate::{FingerprintResult, cluster_templates};
+use crate::FingerprintResult;
 use actix_web::{App, HttpResponse, HttpServer, Responder, get, middleware, post, rt, web};
 use actix_web_httpauth::extractors::bearer::BearerAuth;
 use console::Emoji;
 #[cfg(not(target_os = "windows"))]
 use daemonize::Daemonize;
-use engine::execute::ClusterType;
 use log::{error, info};
-use std::ops::Deref;
-use std::sync::RwLock;
 
 #[cfg(feature = "asynq_task")]
 use crate::worker::AsynqClient;
@@ -23,6 +20,15 @@ pub(crate) struct TokenAuth {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct APIFingerprintResult {
   pub results: Vec<FingerprintResult>,
+}
+
+/// `POST /v1/observer_ward` 的可选 query 参数。不传时全部取默认值，
+/// 等价于原接口行为，故对既有调用方完全兼容。
+#[derive(serde::Deserialize)]
+struct ScanQuery {
+  /// 指纹范围：`all`（默认，内置 + 自定义全部指纹）或 `ai`（仅 `ai` 标签指纹）。
+  #[serde(default)]
+  scope: api_fingerprint::ScanScope,
 }
 
 pub(crate) fn validator(token_auth: web::Data<TokenAuth>, credentials: BearerAuth) -> bool {
@@ -39,7 +45,8 @@ async fn what_web_api(
   auth: BearerAuth,
   config: web::Json<ObserverWardConfig>,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<api_fingerprint::ScanClusters>,
+  query: web::Query<ScanQuery>,
   #[cfg(feature = "asynq_task")] asynq_client: web::Data<Option<AsynqClient>>,
 ) -> impl Responder {
   if !validator(token, auth) {
@@ -54,13 +61,8 @@ async fn what_web_api(
   config.proxy = cli_config.proxy.clone();
   config.nuclei_args = cli_config.nuclei_args.clone();
   let webhook = config.webhook.is_some();
-  let cl = {
-    if let Ok(cl_guard) = cl.read() {
-      cl_guard.deref().clone()
-    } else {
-      ClusterType::default()
-    }
-  };
+  // 按可选 query 参数 scope 选择指纹范围；缺省 all，与原行为一致。
+  let cl = cl.snapshot(query.scope);
 
   // Create runner with unified interface
   #[cfg(feature = "asynq_task")]
@@ -86,7 +88,7 @@ async fn set_config_api(
   auth: BearerAuth,
   config: web::Json<ObserverWardConfig>,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<api_fingerprint::ScanClusters>,
 ) -> impl Responder {
   if !validator(token, auth) {
     return HttpResponse::Unauthorized().finish();
@@ -100,13 +102,10 @@ async fn set_config_api(
   if config.update_plugin {
     helper.update_plugins().await;
   }
-  if let Ok(mut cl) = cl.write() {
-    // 经 engine_templates 统一装载：含自定义指纹，并遵循 --no-builtin-fingerprint。
-    let templates = api_fingerprint::engine_templates(cli_config.get_ref());
-    info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
-    let new_cl = cluster_templates(&templates);
-    info!("{}optimized probes: {}", Emoji("🚀", ""), new_cl.count());
-    *cl = new_cl;
+  // 重建「全部」/「仅 AI」双聚类；经 engine_templates 统一装载，遵循 --no-builtin-fingerprint。
+  match api_fingerprint::rebuild_cluster(cli_config.get_ref(), &cl) {
+    Ok(count) => info!("{}optimized probes: {}", Emoji("🚀", ""), count),
+    Err(e) => error!("{}rebuild cluster failed: {}", Emoji("💢", ""), e),
   }
   HttpResponse::Ok().json(config)
 }
@@ -156,9 +155,15 @@ pub async fn api_server(
   }
   let templates = api_fingerprint::engine_templates(&config);
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
-  let cl = cluster_templates(&templates);
-  info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());
-  let cluster_templates = web::Data::new(RwLock::new(cl));
+  let scan_clusters = api_fingerprint::ScanClusters::build(&templates);
+  let (all_count, ai_count) = scan_clusters.counts();
+  info!(
+    "{}optimized probes: all={} ai={}",
+    Emoji("🚀", ""),
+    all_count,
+    ai_count
+  );
+  let cluster_templates = web::Data::new(scan_clusters);
   let web_config = web::Data::new(config.clone());
   let token_auth = web::Data::new(TokenAuth {
     token: config.token.clone(),
@@ -202,9 +207,15 @@ pub async fn api_server(
   }
   let templates = api_fingerprint::engine_templates(&config);
   info!("{}probes loaded: {}", Emoji("📇", ""), templates.len());
-  let cl = cluster_templates(&templates);
-  info!("{}optimized probes: {}", Emoji("🚀", ""), cl.count());
-  let cluster_templates = web::Data::new(RwLock::new(cl));
+  let scan_clusters = api_fingerprint::ScanClusters::build(&templates);
+  let (all_count, ai_count) = scan_clusters.counts();
+  info!(
+    "{}optimized probes: all={} ai={}",
+    Emoji("🚀", ""),
+    all_count,
+    ai_count
+  );
+  let cluster_templates = web::Data::new(scan_clusters);
   let web_config = web::Data::new(config.clone());
   let token_auth = web::Data::new(TokenAuth {
     token: config.token.clone(),

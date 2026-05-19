@@ -48,8 +48,6 @@ pub mod tls;
 #[cfg(feature = "asynq_task")]
 pub mod worker;
 
-use engine::template::cluster::cluster_templates;
-
 // 子路径下面的匹配结果
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

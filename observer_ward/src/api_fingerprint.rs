@@ -20,7 +20,6 @@ use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
@@ -271,20 +270,77 @@ fn collect_with_source(
   (all, custom_ids)
 }
 
-fn rebuild_cluster(
-  config: &ObserverWardConfig,
-  cl: &web::Data<RwLock<ClusterType>>,
-) -> Result<usize, String> {
-  let templates = engine_templates(config);
-  let new_cl = cluster_templates(&templates);
-  let count = new_cl.count();
-  match cl.write() {
-    Ok(mut guard) => {
-      *guard = new_cl;
-      Ok(count)
+/// 扫描指纹范围：`all` = 引擎装载的全部指纹，`ai` = 仅携带 `ai` 标签的 AI 指纹。
+/// 作为 `POST /v1/observer_ward` 的可选 query 参数 `scope`，缺省为 `all`，与原行为一致。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanScope {
+  /// 全部指纹（内置 + 自定义）。
+  #[default]
+  All,
+  /// 仅 AI 指纹（携带 `ai` 标签）。
+  Ai,
+}
+
+/// API Server 持有的双指纹聚类集：扫描请求按 [`ScanScope`] 选其一。
+/// `ai` 为 `all` 中携带 `ai` 标签指纹的子集，二者在指纹热更新时一并重建。
+pub struct ScanClusters {
+  pub all: RwLock<ClusterType>,
+  pub ai: RwLock<ClusterType>,
+}
+
+/// 由模板集分别构建「全部」与「仅 AI」两份聚类。
+fn cluster_pair(templates: &[Template]) -> (ClusterType, ClusterType) {
+  let ai: Vec<Template> = templates
+    .iter()
+    .filter(|t| is_ai_template(t))
+    .cloned()
+    .collect();
+  (cluster_templates(templates), cluster_templates(&ai))
+}
+
+impl ScanClusters {
+  /// 由引擎模板集构建双聚类。
+  pub fn build(templates: &[Template]) -> Self {
+    let (all, ai) = cluster_pair(templates);
+    Self {
+      all: RwLock::new(all),
+      ai: RwLock::new(ai),
     }
-    Err(_) => Err("cluster lock poisoned".into()),
   }
+  /// 取指定范围聚类的克隆快照，供单次扫描使用。锁中毒时退化为空聚类。
+  pub fn snapshot(&self, scope: ScanScope) -> ClusterType {
+    let lock = match scope {
+      ScanScope::All => &self.all,
+      ScanScope::Ai => &self.ai,
+    };
+    lock.read().map(|g| g.clone()).unwrap_or_default()
+  }
+  /// 「全部」/「仅 AI」聚类的优化探针数，用于启动与重载日志。
+  pub fn counts(&self) -> (usize, usize) {
+    (
+      self.all.read().map(|g| g.count()).unwrap_or(0),
+      self.ai.read().map(|g| g.count()).unwrap_or(0),
+    )
+  }
+}
+
+/// 重建双聚类（指纹热更新后调用），返回「全部」聚类的优化探针数。
+pub(crate) fn rebuild_cluster(
+  config: &ObserverWardConfig,
+  cl: &web::Data<ScanClusters>,
+) -> Result<usize, String> {
+  let (new_all, new_ai) = cluster_pair(&engine_templates(config));
+  let count = new_all.count();
+  *cl
+    .all
+    .write()
+    .map_err(|_| "cluster lock poisoned".to_string())? = new_all;
+  *cl
+    .ai
+    .write()
+    .map_err(|_| "cluster lock poisoned".to_string())? = new_ai;
+  Ok(count)
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +573,7 @@ pub async fn create_fingerprint(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   body: web::Json<Template>,
 ) -> impl Responder {
   if !validator(token, auth) {
@@ -557,7 +613,7 @@ pub async fn update_fingerprint(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   path: web::Path<String>,
   body: web::Json<Template>,
 ) -> impl Responder {
@@ -604,7 +660,7 @@ pub async fn delete_fingerprint(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   path: web::Path<String>,
 ) -> impl Responder {
   if !validator(token, auth) {
@@ -644,7 +700,7 @@ pub async fn reload_fingerprints(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
 ) -> impl Responder {
   if !validator(token, auth) {
     return HttpResponse::Unauthorized().finish();
@@ -690,7 +746,7 @@ pub async fn import_fingerprints(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   body: web::Json<ImportRequest>,
 ) -> impl Responder {
   if !validator(token, auth) {
@@ -819,7 +875,7 @@ pub async fn upload_fingerprints(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   query: web::Query<UploadQuery>,
   body: web::Bytes,
 ) -> impl Responder {
@@ -1065,7 +1121,7 @@ pub async fn nuclei_scan(
   token: web::Data<TokenAuth>,
   auth: BearerAuth,
   cli_config: web::Data<ObserverWardConfig>,
-  cl: web::Data<RwLock<ClusterType>>,
+  cl: web::Data<ScanClusters>,
   #[cfg(feature = "asynq_task")] asynq_client: web::Data<Option<AsynqClient>>,
   body: web::Json<NucleiScanRequest>,
 ) -> impl Responder {
@@ -1105,18 +1161,8 @@ pub async fn nuclei_scan(
   }
 
   if req.auto_detect {
-    let snapshot = {
-      let guard = match cl.read() {
-        Ok(g) => g,
-        Err(_) => {
-          return err_json(
-            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "cluster lock poisoned",
-          );
-        }
-      };
-      guard.deref().clone()
-    };
+    // nuclei 自动识别始终使用全量指纹聚类，确保产品命中尽可能完整。
+    let snapshot = cl.snapshot(ScanScope::All);
     #[cfg(feature = "asynq_task")]
     let runner = ObserverWardRunner::new(
       scan_config.clone(),
