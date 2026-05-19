@@ -20,3 +20,6 @@ fingerprint_v4.json
 
 # MITM proxy certificates
 .slinger-mitm/
+
+# 运行时日志（MCP 工具等生成）
+fofamap.log
