@@ -1,7 +1,7 @@
 use crate::cli::{Mode, ObserverWardConfig};
 use crate::error::new_io_error;
 use crate::nuclei::{NucleiRunner, gen_nuclei_tags};
-use crate::tls::TlsBackend;
+use crate::tls::{FallbackHttpClient, TlsBackend};
 use console::Emoji;
 use engine::common::cert::X509Certificate;
 use engine::common::html::extract_title;
@@ -28,6 +28,7 @@ use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 pub mod aig;
 pub mod api;
@@ -455,6 +456,59 @@ impl ClusterExecuteRunner {
 
     hasher.finish()
   }
+  /// 并发预取一批 cluster 的所有 HTTP 响应并写入 `self.cache`。
+  ///
+  /// 单目标扫描时，`web_other` 子路径探针原本由 `http()` 逐个串行发包，
+  /// 数十个请求叠加 TLS 握手即可耗时数十秒。这里先用信号量限流的并发
+  /// 把响应全部抓回填进缓存，随后 `http()` 的串行匹配循环会全部命中
+  /// 缓存、不再发包——匹配 / 去重逻辑完全不变。
+  async fn prefetch_clusters(
+    &self,
+    config: &ObserverWardConfig,
+    clusters: &[Arc<ClusterExecute>],
+  ) {
+    // 按 http_option 复用 client，使并发请求共享连接池 / keep-alive，
+    // 省去逐请求重建 TLS 连接的开销。绝大多数指纹用默认 option，池内通常只有一项。
+    let mut client_pool: HashMap<String, FallbackHttpClient> = HashMap::new();
+    let mut jobs: Vec<(FallbackHttpClient, Request, u64)> = Vec::new();
+    for cluster in clusters {
+      for http in cluster.requests.http.iter() {
+        let client = client_pool
+          .entry(format!("{:?}", http.http_option))
+          .or_insert_with(|| {
+            config.fallback_http_client_from_builder(
+              http.http_option.builder_client(),
+              self.tls_backend_cache.clone(),
+            )
+          })
+          .clone();
+        for request in RequestGenerator::new(http, &self.target) {
+          let key = self.get_request_hash(&request);
+          if self.cache.get(&key).await.is_none() {
+            jobs.push((client.clone(), request, key));
+          }
+        }
+      }
+    }
+    if jobs.is_empty() {
+      return;
+    }
+    // 单主机并发上限复用 --thread；信号量避免一次性打满目标。
+    let semaphore = Arc::new(Semaphore::new(config.thread.max(1)));
+    let mut tasks = FuturesUnordered::new();
+    for (client, request, key) in jobs {
+      let semaphore = semaphore.clone();
+      let cache = self.cache.clone();
+      tasks.push(async move {
+        let _permit = semaphore.acquire_owned().await;
+        // 失败的请求不入缓存，留给串行匹配阶段按原逻辑重试 / 处理。
+        if let Ok((response, _backend)) = client.execute_with_backend(request).await {
+          cache.insert(key, response).await;
+        }
+      });
+    }
+    while tasks.next().await.is_some() {}
+  }
 }
 
 // 处理tcp的探针
@@ -656,6 +710,11 @@ impl ObserverWard {
         }
       }
     }
+    // 并发预取 web_other 全部子路径响应写入缓存（首页已在上方确认可达），
+    // 随后的串行匹配循环将全部命中缓存，把单目标扫描从“逐个发包”改为“并发发包”。
+    runner
+      .prefetch_clusters(&self.config, &self.cluster_type.web_other)
+      .await;
     for (index, clusters) in self.cluster_type.web_other.iter().enumerate() {
       if let Err(err) = runner
         .http(
