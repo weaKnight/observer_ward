@@ -1,0 +1,21 @@
+id: anythingllm
+info:
+  name: anythingllm
+  author: watcherlab
+  tags: detect,tech,anythingllm,ai
+  description: 用于使用任何大语言模型（LLM）与文档对话的AI应用，确保隐私和易用性。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: anythingllm
+    source: AI-Infra-Guard
+    vendor: anythingllm
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>AnythingLLM.*?</title>

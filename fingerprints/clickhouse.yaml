@@ -1,0 +1,22 @@
+id: clickhouse
+info:
+  name: clickhouse
+  author: watcherlab
+  tags: detect,tech,clickhouse,ai
+  description: 一个高性能的开源列式数据库，适合实时分析处理。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: clickhouse
+    source: AI-Infra-Guard
+    vendor: clickhouse
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - x-clickhouse-summary
+    part: header

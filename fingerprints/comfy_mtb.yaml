@@ -1,0 +1,22 @@
+id: comfy_mtb
+info:
+  name: comfy_mtb
+  author: watcherlab
+  tags: detect,tech,comfy_mtb,ai
+  description: 一个ComfyUI扩展，提供用于AI艺术创作的动画和图像处理节点。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: comfy_mtb
+    source: AI-Infra-Guard
+    type: plugin
+    vendor: comfyui
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/extensions'
+  matchers:
+  - type: word
+    words:
+    - extensions/comfy_mtb/

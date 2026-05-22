@@ -1,0 +1,30 @@
+id: wallos
+info:
+  name: wallos
+  author: watcherlab
+  tags: detect,tech,wallos,ai
+  description: Wallos is an open-source, self-hostable personal subscription tracker with AI recommendation features (supports Ollama, ChatGPT, Gemini integrations).
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: wallos
+    source: AI-Infra-Guard
+    vendor: ellite
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Wallos - Subscription Tracker.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - styles/theme\.css\?v(\d+\.\d+\.\d+)
+    group: 1

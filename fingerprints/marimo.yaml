@@ -1,0 +1,33 @@
+id: marimo
+info:
+  name: marimo
+  author: watcherlab
+  tags: detect,tech,marimo,ai
+  description: 一款响应式的Python笔记本，具有优秀的可复现性，原生支持Git，并可作为脚本或应用程序部署。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: marimo
+    source: AI-Infra-Guard
+    vendor: marimo
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>marimo.*?</title>
+  - type: favicon
+    hash:
+    - '-1864630356'
+- method: GET
+  path:
+  - '{{BaseURL}}/api/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - (\d+\.\d+\.\d+)
+    group: 1

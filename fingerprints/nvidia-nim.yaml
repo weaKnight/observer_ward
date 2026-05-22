@@ -1,0 +1,21 @@
+id: nvidia-nim
+info:
+  name: nvidia-nim
+  author: watcherlab
+  tags: detect,tech,nvidia-nim,ai
+  description: NVIDIA NIM 推理微服务，提供企业级 AI 模型部署与推理能力。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: nvidia-nim
+    source: AI-Infra-Guard
+    vendor: nvidia
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/v1/metadata'
+  matchers:
+  - type: word
+    words:
+    - '"modelInfo"'

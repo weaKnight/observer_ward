@@ -9,9 +9,9 @@
 一个 Web/服务指纹扫描工具，指纹采用 Nuclei 风格的 YAML `Template`。
 
 Fork 在上游基础上新增：
-- 自定义指纹 **CRUD REST API**（`/v1/fingerprints/*`）
+- 自定义指纹 **CRUD REST API**（`/v1/fingerprints/*`）+ YAML 上传（`/v1/fingerprints/upload`）
 - **AI 指纹** scan scope（`tag=ai`），扫描默认 scope 已改为 `ai`
-- **AIG 导入**：把腾讯 AI-Infra-Guard 的 FOFA 风格 DSL 适配成本工具的 `Template`
+- **自定义 AI 指纹直接维护在仓库 `fingerprints/`**（`Template` 格式，56 个），由 `deploy.sh` 同步到运行目录
 - nuclei 定向扫描、MCP server、Asynq 分布式队列
 
 ## Workspace 布局
@@ -24,6 +24,9 @@ Rust workspace（edition 2024），3 个 member：
 - `observer_ward/` — **主二进制 + fork 的全部新增**（见下方模块地图）。
 - `bindings/python/` — Python 绑定。
 
+仓库根的 `fingerprints/` 是**自定义 AI 指纹的真源**（observer_ward `Template` 格式 YAML，
+每文件一个指纹）；`deploy.sh` 部署时同步到 `<config_dir>/custom_fingerprints/`。
+
 features：`default = ["mcp", "mitm", "asynq_task"]`。
 
 ## 模块地图（`observer_ward/src/`）
@@ -34,8 +37,7 @@ features：`default = ["mcp", "mitm", "asynq_task"]`。
 | `main.rs` | 入口，按 `Mode`/子命令分发 |
 | `cli.rs` (573) | `argh` 配置 + 枚举（`Mode` = HTTP/ALL/TCP、`AsynqMode`、`OutputFormat`） |
 | `api.rs` (313) | **actix-web** HTTP API server + Bearer 鉴权 + daemonize |
-| `api_fingerprint.rs` (1415) | **fork 核心**：指纹 CRUD + nuclei 定向扫描；自定义指纹落盘为 `<config_dir>/custom_fingerprints/<id>.yaml` |
-| `aig.rs` (630) | AI-Infra-Guard 指纹 → `Template` 适配（`--import-aig` / `POST /v1/fingerprints/import`），产物打 `ai` 标签 |
+| `api_fingerprint.rs` | **fork 核心**：指纹 CRUD + YAML 上传 + nuclei 定向扫描；自定义指纹落盘为 `<config_dir>/custom_fingerprints/<id>.yaml` |
 | `worker.rs` | Asynq/Redis 分布式队列 worker（`observer_ward:task` → `:result`） |
 | `runner.rs` | CLI 与 API 共用的结果处理 runner |
 | `nuclei.rs` | nuclei 二进制集成（需 PATH 中有 `nuclei`） |
@@ -66,14 +68,16 @@ API 端到端：见 `docs/MAINTENANCE.md` §5.1（启动命令）与 §10（发�
 | `README.md` | 面向用户的中文使用手册（安装、入门、各功能） |
 | `FAQ.md` / `CHANGELOG.md` | 常见问题 / 变更记录 |
 | `dev-script/` | `deploy.sh`、`package.sh`、`observer_ward.service`、`perf-scan.sh` |
+| `fingerprints/` | **自定义 AI 指纹真源**（`Template` YAML），维护即直接改这里，再 `deploy.sh` 同步 |
 
 ## 改动雷区（别随手动）
 
 - **上游同步高冲突文件**：`observer_ward/src/api.rs` 和 `observer_ward/src/lib.rs`
   —— fork 在这里接入了 `api_fingerprint`。合并上游时重点核对，流程见 MAINTENANCE §6。
-- **内置指纹裁剪**：14 个 AI 产品已从内置 `web_fingerprint_v4.json` 删除、改走
-  `custom_fingerprints/`。`helper.rs::update_fingerprint`（`--update-fingerprint`）
-  会从 FingerprintHub **重新下载并还原**这些被删指纹——更新后需重新裁剪。
+- **内置指纹裁剪**：与 `fingerprints/` 自定义指纹同名的内置条目，会被 `deploy.sh` 的
+  `prune_builtin_custom_collisions` 自动从 `web_fingerprint_v4.json` 剔除（让带 `ai`
+  标签的自定义版生效）。`--update-fingerprint` 会从 FingerprintHub **重新下载并还原**
+  全量内置——更新后需重跑 `deploy.sh` 重新裁剪。
 - **release profile**（`Cargo.toml`：`opt-level="z"` / `lto` / `panic="abort"` /
   `strip`）是刻意的体积优化，改动会显著影响产物大小与 backtrace。
 - **`engine/` 基本是上游代码**，优先在 `observer_ward` crate 内扩展，减少同步冲突面。

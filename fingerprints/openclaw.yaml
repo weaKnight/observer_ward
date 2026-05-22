@@ -1,0 +1,54 @@
+id: openclaw
+info:
+  name: OpenClaw
+  author: watcherlab
+  tags: detect,tech,openclaw,ai
+  description: OpenClaw is a personal AI assistant platform with tool-use, skill management, and gateway service.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: openclaw
+    source: AI-Infra-Guard
+    vendor: openclaw
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - <openclaw-app>
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>OpenClaw Control.*?</title>
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Clawdbot Control.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/__openclaw/control-ui-config.json'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"serverVersion":\s?"([\d.]+[^"]*)"'
+    group: 1
+- method: GET
+  path:
+  - '{{BaseURL}}/__openclaw/build-info.json'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version":\s?"([\d.]+[^"]*)"'
+    group: 1
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - assets/index-([A-Za-z0-9_-]{6,})\.js
+    group: 1

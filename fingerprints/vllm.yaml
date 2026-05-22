@@ -1,0 +1,30 @@
+id: vllm
+info:
+  name: vllm
+  author: watcherlab
+  tags: detect,tech,vllm,ai
+  description: 一个高性能开源引擎，用于高效推理和服务大语言模型，优化速度和内存使用。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: vllm
+    source: AI-Infra-Guard
+    vendor: vllm-project
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/version'
+  matchers:
+  - type: word
+    words:
+    - '{"version":"'
+- method: GET
+  path:
+  - '{{BaseURL}}/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '{"version":"(\d+(?:\.\d+)+)'
+    group: 1

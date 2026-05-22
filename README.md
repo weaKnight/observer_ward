@@ -137,7 +137,7 @@ brew install observer_ward
 
 ```bash,no-run
 ➜ ./observer_ward --help                                                                      
-Usage: observer_ward [-l <list>] [-t <target...>] [-p <probe-path>] [--probe-dir <probe-dir...>] [--ua <ua>] [--mode <mode>] [--timeout <timeout>] [--thread <thread>] [--proxy <proxy>] [--ir] [--ic] [--plugin <plugin>] [-o <output>] [--format <format>] [--no-color] [--nuclei-args <nuclei-args...>] [--silent] [--debug] [--config-dir <config-dir>] [--update-self] [-u] [--update-plugin] [--import-aig <import-aig>] [--daemon] [--token <token>] [--webhook <webhook>] [--webhook-auth <webhook-auth>] [--api-server <api-server>] [--mitm <mitm>] [--mcp] [--prompt-path <prompt-path>] [--asynq-redis <asynq-redis>] [--asynq-mode <asynq-mode>]
+Usage: observer_ward [-l <list>] [-t <target...>] [-p <probe-path>] [--probe-dir <probe-dir...>] [--ua <ua>] [--mode <mode>] [--timeout <timeout>] [--thread <thread>] [--proxy <proxy>] [--ir] [--ic] [--plugin <plugin>] [-o <output>] [--format <format>] [--no-color] [--nuclei-args <nuclei-args...>] [--silent] [--debug] [--config-dir <config-dir>] [--update-self] [-u] [--update-plugin] [--daemon] [--token <token>] [--webhook <webhook>] [--webhook-auth <webhook-auth>] [--api-server <api-server>] [--mitm <mitm>] [--mcp] [--prompt-path <prompt-path>] [--asynq-redis <asynq-redis>] [--asynq-mode <asynq-mode>]
 
 observer_ward
 
@@ -166,8 +166,6 @@ Options:
   -u, --update-fingerprint
                     update fingerprint
   --update-plugin   update plugin
-  --import-aig      import AI-Infra-Guard fingerprints (file or dir) into
-                    custom_fingerprints
   --daemon          api background service
   --token           api Bearer authentication
   --webhook         send results to webhook server
@@ -207,7 +205,6 @@ Options:
 | --update-self           | 更新程序自身版本，也就是该项目的`defaultv4`发布标签                                          |
 | -u,--update-fingerprint | 更新指纹到配置文件夹，会覆盖`web_fingerprint_v4.json`文件                                |
 | --update-plugin         | 更新社区nuclei插件到配置文件夹，会自动解压zip并且覆盖`plugins`目录                               |
-| --import-aig            | 导入 AI-Infra-Guard 格式的 AI 指纹（文件或目录），自动适配后写入`custom_fingerprints`目录          |
 | --daemon                | api服务后台运行，window不支持                                                      |
 | --token                 | api服务认证token                                                             |
 | --webhook               | 要将识别结果通过webhook发送到指定url                                                  |

@@ -1,0 +1,30 @@
+id: comfyui
+info:
+  name: comfyui
+  author: watcherlab
+  tags: detect,tech,comfyanonymous,ai
+  description: 一个基于节点的图形界面，用于使用Stable Diffusion等扩散模型创建AI艺术。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: comfyanonymous
+    source: AI-Infra-Guard
+    vendor: comfyui
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>ComfyUI.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/system_stats'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"comfyui_version":\s?"(.*?)"'
+    group: 1

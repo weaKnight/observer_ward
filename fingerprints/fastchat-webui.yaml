@@ -1,0 +1,20 @@
+id: fastchat-webui
+info:
+  name: fastchat-webui
+  author: watcherlab
+  tags: detect,tech,fastchat-webui,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: fastchat-webui
+    source: AI-Infra-Guard
+    vendor: lm-sys
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - '"title":"Chat with Open Large Language Models"'

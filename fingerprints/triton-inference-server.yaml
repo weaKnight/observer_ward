@@ -1,0 +1,21 @@
+id: triton-inference-server
+info:
+  name: triton-inference-server
+  author: watcherlab
+  tags: detect,tech,triton-inference-server,ai
+  description: Triton 推理服务器提供优化的云和边缘推理解决方案。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: triton-inference-server
+    source: AI-Infra-Guard
+    vendor: NVIDIA
+http:
+- method: POST
+  path:
+  - '{{BaseURL}}/v2/repository/models/simple/load'
+  matchers:
+  - type: word
+    words:
+    - '{"error":"'

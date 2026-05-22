@@ -1,0 +1,29 @@
+id: llama-cpp
+info:
+  name: llama-cpp
+  author: watcherlab
+  tags: detect,tech,llama-cpp,ai
+  description: 基于 C++ 的 LLaMA 模型推理引擎，支持本地高效运行 LLaMA 系列模型。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: llama-cpp
+    source: AI-Infra-Guard
+    vendor: llama-cpp
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/v1/models'
+  matchers:
+  - type: word
+    words:
+    - '"owned_by":"llamacpp"'
+- method: GET
+  path:
+  - '{{BaseURL}}/health'
+  matchers:
+  - type: word
+    words:
+    - llama.cpp
+    part: header

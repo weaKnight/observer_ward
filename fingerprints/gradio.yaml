@@ -1,0 +1,32 @@
+id: gradio
+info:
+  name: gradio
+  author: watcherlab
+  tags: detect,tech,gradio,ai
+  description: 一个开源Python库，用于创建共享和交互机器学习模型的网页界面。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: gradio
+    source: AI-Infra-Guard
+    vendor: gradio_app
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - <script>window.gradio_config = {
+    - __gradio_mode__
+    - document.getElementsByTagName("gradio-app");
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - window.gradio_config = {"version":"(\d+(?:\.\d+)+)"
+    group: 1

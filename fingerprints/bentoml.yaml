@@ -1,0 +1,21 @@
+id: bentoml
+info:
+  name: bentoml
+  author: watcherlab
+  tags: detect,tech,bentoml,ai
+  description: BentoML is a Python library for building online serving systems optimized for AI apps and model inference.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: bentoml
+    source: AI-Infra-Guard
+    vendor: bentoml
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - BentoML Prediction Service

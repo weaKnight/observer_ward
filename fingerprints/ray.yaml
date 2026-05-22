@@ -1,0 +1,28 @@
+id: ray
+info:
+  name: ray
+  author: watcherlab
+  tags: detect,tech,ray,ai
+  description: 一个开源框架，用于扩展AI和Python应用，提供分布式计算和机器学习工作负载的统一方式。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: ray
+    source: AI-Infra-Guard
+    vendor: ray_project
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/api/cluster_status'
+  matchers:
+  - type: word
+    words:
+    - Got cluster status
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: favicon
+    hash:
+    - '463802404'

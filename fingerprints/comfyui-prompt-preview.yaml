@@ -1,0 +1,22 @@
+id: comfyui-prompt-preview
+info:
+  name: ComfyUI-Prompt-Preview
+  author: watcherlab
+  tags: detect,tech,ComfyUI-Prompt-Preview,ai
+  description: 一个ComfyUI扩展，用于可视化sdxl_prompt_styler的提示风格。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: ComfyUI-Prompt-Preview
+    source: AI-Infra-Guard
+    type: plugin
+    vendor: comfyui
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/extensions'
+  matchers:
+  - type: word
+    words:
+    - extensions/ComfyUI-Prompt-Preview/js

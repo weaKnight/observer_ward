@@ -30,7 +30,6 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub mod aig;
 pub mod api;
 pub mod api_fingerprint;
 pub mod cli;
@@ -460,11 +459,7 @@ impl ClusterExecuteRunner {
   /// 数十个请求叠加 TLS 握手即可耗时数十秒。这里先用信号量限流的并发
   /// 把响应全部抓回填进缓存，随后 `http()` 的串行匹配循环会全部命中
   /// 缓存、不再发包——匹配 / 去重逻辑完全不变。
-  async fn prefetch_clusters(
-    &self,
-    config: &ObserverWardConfig,
-    clusters: &[Arc<ClusterExecute>],
-  ) {
+  async fn prefetch_clusters(&self, config: &ObserverWardConfig, clusters: &[Arc<ClusterExecute>]) {
     // 按 http_option 复用 client，使并发请求共享连接池 / keep-alive，
     // 省去逐请求重建 TLS 连接的开销。绝大多数指纹用默认 option，池内通常只有一项。
     let mut client_pool: HashMap<String, FallbackHttpClient> = HashMap::new();

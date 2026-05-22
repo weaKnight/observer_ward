@@ -1,0 +1,30 @@
+id: kubepi
+info:
+  name: KubePi
+  author: watcherlab
+  tags: detect,tech,kubepi,ai
+  description: KubePi 是 fit2cloud 开源的 Kubernetes 多集群管理面板，提供可视化集群运维、应用部署与权限管理。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: kubepi
+    source: AI-Infra-Guard
+    vendor: fit2cloud
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>KubePi.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - version.*?v(\d+\.\d+\.\d+)
+    group: 1

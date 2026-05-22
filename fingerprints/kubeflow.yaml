@@ -1,0 +1,33 @@
+id: kubeflow
+info:
+  name: kubeflow
+  author: watcherlab
+  tags: detect,tech,kubeflow,ai
+  description: 一个开源平台，简化在Kubernetes上部署和管理机器学习工作流，覆盖ML生命周期各阶段。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: kubeflow
+    source: AI-Infra-Guard
+    vendor: kubeflow
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Kubeflow Central Dashboard.*?</title>
+  - type: favicon
+    hash:
+    - '-1203021870'
+- method: GET
+  path:
+  - '{{BaseURL}}/api/workgroup/env-info'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"kubeflowVersion":"([^"]+)"'
+    group: 1

@@ -1,0 +1,20 @@
+id: ai-chatbot
+info:
+  name: ai-chatbot
+  author: watcherlab
+  tags: detect,tech,vercel,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: vercel
+    source: AI-Infra-Guard
+    vendor: ai-chatbot
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Next\.js Chatbot Template.*?</title>
