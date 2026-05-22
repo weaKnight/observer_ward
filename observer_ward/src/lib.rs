@@ -293,6 +293,27 @@ impl ClusterExecuteRunner {
       self.matched_result.insert(key, m);
     }
   }
+  /// 在所有探针跑完后调用：把跨路径/非首块的纯提取结果（如 version）合并进真实命中、
+  /// 抑制纯提取误报，再清理因此清空的 `MatchEvent` 与仅含元数据的子路径 key。
+  fn reconcile(&mut self) {
+    {
+      let mut groups: Vec<&mut Vec<MatcherResult>> = Vec::new();
+      for mr in self.matched_result.values_mut() {
+        for fp in mr.fingerprints.iter_mut() {
+          groups.push(fp.matcher_result_mut());
+        }
+      }
+      reconcile_extractions(&mut groups);
+    }
+    // 删除被清空的 MatchEvent；再删除既无指纹命中又无标题的 key（多为仅用于版本
+    // 提取的子路径，如 /api/version JSON——无 <title>；首页可达但未命中的条目带标题，保留）。
+    for mr in self.matched_result.values_mut() {
+      mr.fingerprints.retain(|fp| !fp.matcher_result().is_empty());
+    }
+    self
+      .matched_result
+      .retain(|_, mr| !mr.fingerprints.is_empty() || !mr.title().is_empty());
+  }
   fn use_nuclei(&mut self, config: &ObserverWardConfig) {
     let template_dir = if let Some(path) = &config.plugin {
       path.clone()
@@ -343,6 +364,58 @@ fn merge_nuclei_args(template_dir: &Path, matcher_result: &MatcherResult) -> Opt
     return Some(args);
   }
   None
+}
+
+/// 单目标结果汇总：把"纯提取项"（`matcher_name` 为空，如跨路径 version）合并进
+/// 同模板的真实命中项，并丢弃从未真实命中的纯提取项（抑制误报）。
+///
+/// 背景：engine 评估指纹的非首块时只贡献提取、以空 `matcher_name` 落库
+/// （见 `execute.rs::ClusteredOperator::matcher`）。这些提取结果可能落在与真实
+/// 命中不同的 `matched_result` key 下（按请求 URI 分桶），故需跨 key 归并。
+/// 判定依据：任一 key 下 `matcher_name` 非空即视为该模板"真实命中"——所有 matcher
+/// 类型命中时都回填非空 `matcher_word`，故该判定对 word/regex/favicon/status 安全。
+///
+/// `groups` 为单目标全部 `MatchEvent` 的 `matcher_result` 可变引用集合（跨 key 收集）。
+fn reconcile_extractions(groups: &mut [&mut Vec<MatcherResult>]) {
+  // 1. 真实命中的模板集合。
+  let real: HashSet<String> = groups
+    .iter()
+    .flat_map(|g| g.iter())
+    .filter(|mr| !mr.matcher_name.is_empty())
+    .map(|mr| mr.template.clone())
+    .collect();
+  // 2. 收集"真实命中模板"的纯提取结果（其余纯提取项属误报，留待第 3 步丢弃）。
+  let mut pending: HashMap<String, BTreeMap<String, HashSet<String>>> = HashMap::new();
+  for g in groups.iter() {
+    for mr in g.iter() {
+      if mr.matcher_name.is_empty() && real.contains(&mr.template) {
+        let sink = pending.entry(mr.template.clone()).or_default();
+        for (k, v) in mr.extractor.iter() {
+          sink.entry(k.clone()).or_default().extend(v.iter().cloned());
+        }
+      }
+    }
+  }
+  // 3. 丢弃所有纯提取项（已并入 pending，或属未命中误报）。
+  for g in groups.iter_mut() {
+    g.retain(|mr| !mr.matcher_name.is_empty());
+  }
+  // 4. 把 pending 合并进对应模板的真实命中项（version 落到 base 那条）。
+  if pending.is_empty() {
+    return;
+  }
+  for g in groups.iter_mut() {
+    for mr in g.iter_mut() {
+      if let Some(extra) = pending.get(&mr.template) {
+        for (k, v) in extra.iter() {
+          mr.extractor
+            .entry(k.clone())
+            .or_default()
+            .extend(v.iter().cloned());
+        }
+      }
+    }
+  }
 }
 // 处理http的探针
 impl ClusterExecuteRunner {
@@ -419,9 +492,12 @@ impl ClusterExecuteRunner {
               }
             }
             if !existing_templates.is_empty() {
-              result
-                .matcher_result_mut()
-                .retain(|mr| !existing_templates.contains(&mr.template));
+              // 子路径去重：剔除"已在 base 命中、且不带新提取结果"的纯重复匹配；
+              // 但**保留带提取器**的子路径结果（如跨路径 version），使其能流到
+              // reconcile_extractions 阶段合并回 base 命中。
+              result.matcher_result_mut().retain(|mr| {
+                !existing_templates.contains(&mr.template) || !mr.extractor.is_empty()
+              });
             }
           }
         }
@@ -849,6 +925,8 @@ impl ObserverWard {
     // 执行code类型的模板
     #[cfg(feature = "code")]
     self.code_execute(&mut runner);
+    // 合并跨路径/非首块提取（version）到真实命中并抑制纯提取误报，须在 nuclei 之前。
+    runner.reconcile();
     runner.use_nuclei(&self.config);
     runner.matched_result.values_mut().for_each(|mr| {
       if !self.config.ic {
@@ -911,5 +989,93 @@ impl ObserverWard {
     for cluster in self.cluster_type.code.iter() {
       runner.code(cluster);
     }
+  }
+}
+
+#[cfg(test)]
+mod reconcile_tests {
+  use super::*;
+  use engine::info::Info;
+
+  fn mr(template: &str, matcher_name: &[&str], version: Option<&str>) -> MatcherResult {
+    let mut extractor = BTreeMap::new();
+    if let Some(v) = version {
+      extractor.insert("version".to_string(), HashSet::from([v.to_string()]));
+    }
+    MatcherResult {
+      template: template.to_string(),
+      info: Arc::new(Info::default()),
+      matcher_name: matcher_name.iter().map(|s| s.to_string()).collect(),
+      extractor,
+    }
+  }
+
+  fn versions(m: &MatcherResult) -> Vec<String> {
+    let mut v: Vec<String> = m
+      .extractor
+      .get("version")
+      .map(|s| s.iter().cloned().collect())
+      .unwrap_or_default();
+    v.sort();
+    v
+  }
+
+  // 跨路径：base 命中 ollama（无 version）+ /api/version key 下 ollama 纯提取 version
+  // 及 openwebui 误报提取。归并后 version 落到 base 的 ollama，误报与已并入项清除。
+  #[test]
+  fn cross_path_version_merges_and_suppresses_false_positive() {
+    let mut base = vec![mr("ollama", &["Ollama is running"], None)];
+    let mut subpath = vec![
+      mr("ollama", &[], Some("0.5.13")),
+      mr("openwebui", &[], Some("0.5.13")),
+    ];
+    {
+      let mut groups: Vec<&mut Vec<MatcherResult>> = vec![&mut base, &mut subpath];
+      reconcile_extractions(&mut groups);
+    }
+    assert_eq!(base.len(), 1);
+    assert_eq!(base[0].template, "ollama");
+    assert_eq!(versions(&base[0]), vec!["0.5.13".to_string()]);
+    assert!(
+      subpath.is_empty(),
+      "纯提取项应全部清除（ollama 已并入、openwebui 属误报）"
+    );
+  }
+
+  // 从未真实命中的纯提取项（如松正则误抓）必须被抑制。
+  #[test]
+  fn extract_only_for_unmatched_template_is_dropped() {
+    let mut g = vec![mr("marimo", &[], Some("9.9.9"))];
+    {
+      let mut groups: Vec<&mut Vec<MatcherResult>> = vec![&mut g];
+      reconcile_extractions(&mut groups);
+    }
+    assert!(g.is_empty());
+  }
+
+  // 同块命中（matcher + version 同条，vllm 风格）保持不变。
+  #[test]
+  fn same_block_match_with_version_preserved() {
+    let mut g = vec![mr("vllm", &["{\"version\":\""], Some("0.6.2"))];
+    {
+      let mut groups: Vec<&mut Vec<MatcherResult>> = vec![&mut g];
+      reconcile_extractions(&mut groups);
+    }
+    assert_eq!(g.len(), 1);
+    assert_eq!(versions(&g[0]), vec!["0.6.2".to_string()]);
+  }
+
+  // 无任何提取的真实命中不受影响。
+  #[test]
+  fn real_matches_without_extraction_untouched() {
+    let mut g = vec![
+      mr("dify", &["title"], None),
+      mr("ragflow", &["RAGFlow"], None),
+    ];
+    {
+      let mut groups: Vec<&mut Vec<MatcherResult>> = vec![&mut g];
+      reconcile_extractions(&mut groups);
+    }
+    assert_eq!(g.len(), 2);
   }
 }

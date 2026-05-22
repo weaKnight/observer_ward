@@ -26,7 +26,7 @@ impl ClusteredOperator {
   }
   pub fn matcher(&self, results: &mut MatchEvent, operator_request: bool) {
     let response = results.response().unwrap_or_default();
-    for operator in self.operators.iter() {
+    for (idx, operator) in self.operators.iter().enumerate() {
       // Response-only matching
       let mut response_operator_result = OperatorResult::default();
       if let Err(_err) = operator.matcher(&response, &mut response_operator_result) {
@@ -37,12 +37,27 @@ impl ClusteredOperator {
           &response,
           &mut response_operator_result,
         );
-        if response_operator_result.is_matched() || response_operator_result.is_extract() {
-          results.push(&self.template, &self.info, response_operator_result);
+        if idx == 0 {
+          // 首块：保留原有"匹配 + 提取"语义。
+          if response_operator_result.is_matched() || response_operator_result.is_extract() {
+            results.push(&self.template, &self.info, response_operator_result);
+          }
+        } else if response_operator_result.is_extract() {
+          // 非首块：只贡献提取结果（如跨路径版本），绝不引入新匹配，
+          // 避免后续块的 matcher 误命中无关响应。纯提取项以空 matcher_name
+          // 落库，由结果汇总阶段（reconcile_extractions）合并进真实命中或抑制。
+          results.push(
+            &self.template,
+            &self.info,
+            response_operator_result.into_extract_only(),
+          );
         }
       }
+      // 历史上此处对 operator_request==false 直接 return，导致每个模板只评估
+      // 第一个 http 块。改为 continue 以评估全部块（首块匹配、其余仅提取），
+      // request-aware 分支仍仅在 operator_request==true 时执行。
       if !operator_request {
-        return;
+        continue;
       }
       if let Some(req_ref) = response.extensions().get::<Request>() {
         let req = req_ref.clone();

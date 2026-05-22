@@ -317,6 +317,16 @@ impl OperatorResult {
   pub fn is_extract(&self) -> bool {
     !self.extract_result.is_empty()
   }
+  /// 仅保留提取结果，清空匹配状态/命中词/命中名。
+  /// 用于"非首块"只贡献提取（如跨路径版本）而绝不引入新匹配的场景：
+  /// 下游以 `matcher_name` 是否为空区分"真实命中"与"纯提取"，纯提取项
+  /// 由结果汇总阶段合并进真实命中或被抑制，从而避免后续块的 matcher 造成误报。
+  pub fn into_extract_only(mut self) -> Self {
+    self.matched = false;
+    self.name.clear();
+    self.matcher_word.clear();
+    self
+  }
   fn name(&self) -> Vec<String> {
     Vec::from_iter(&self.name)
       .iter()
@@ -330,5 +340,31 @@ impl OperatorResult {
   }
   pub fn extract_result(&self) -> BTreeMap<String, HashSet<String>> {
     self.extract_result.clone()
+  }
+}
+
+#[cfg(test)]
+mod operator_result_tests {
+  use super::*;
+
+  // into_extract_only 应清空匹配状态/命中词/命中名，仅保留提取结果，
+  // 使下游 reconcile 能据空 matcher_name 识别为"纯提取"。
+  #[test]
+  fn into_extract_only_keeps_only_extraction() {
+    let mut r = OperatorResult::default();
+    r.matched = true;
+    r.name.insert("ollama".to_string());
+    r.matcher_word = vec!["Ollama is running".to_string()];
+    r.extract_result
+      .insert("version".to_string(), HashSet::from(["0.5.13".to_string()]));
+
+    let r = r.into_extract_only();
+    assert!(!r.is_matched());
+    assert!(r.matcher_word().is_empty());
+    assert!(r.is_extract());
+    assert_eq!(
+      r.extract_result().get("version"),
+      Some(&HashSet::from(["0.5.13".to_string()]))
+    );
   }
 }
