@@ -33,11 +33,11 @@ features：`default = ["mcp", "mitm", "asynq_task"]`。
 
 | 文件 | 职责 |
 | --- | --- |
-| `lib.rs` (920) | 扫描核心 `ObserverWard`、编排、结果类型 |
+| `lib.rs` | 扫描核心 `ObserverWard`、编排、结果类型 |
 | `main.rs` | 入口，按 `Mode`/子命令分发 |
-| `cli.rs` (573) | `argh` 配置 + 枚举（`Mode` = HTTP/ALL/TCP、`AsynqMode`、`OutputFormat`） |
-| `api.rs` (313) | **actix-web** HTTP API server + Bearer 鉴权 + daemonize |
-| `api_fingerprint.rs` | **fork 核心**：指纹 CRUD + YAML 上传 + nuclei 定向扫描；自定义指纹落盘为 `<config_dir>/custom_fingerprints/<id>.yaml` |
+| `cli.rs` | `argh` 配置 + 枚举（`Mode` = HTTP/ALL/TCP、`AsynqMode`、`OutputFormat`） |
+| `api.rs` | **actix-web** HTTP API server + Bearer 鉴权 + daemonize |
+| `api_fingerprint.rs` | **fork 核心**（最大文件）：指纹 CRUD + YAML 上传 + nuclei 定向扫描；自定义指纹落盘为 `<config_dir>/custom_fingerprints/<id>.yaml` |
 | `worker.rs` | Asynq/Redis 分布式队列 worker（`observer_ward:task` → `:result`） |
 | `runner.rs` | CLI 与 API 共用的结果处理 runner |
 | `nuclei.rs` | nuclei 二进制集成（需 PATH 中有 `nuclei`） |
@@ -67,6 +67,7 @@ API 端到端：见 `docs/MAINTENANCE.md` §5.1（启动命令）与 §10（发�
 | `docs/API.md` | HTTP API 完整文档（端点、参数、scope、示例） |
 | `README.md` | 面向用户的中文使用手册（安装、入门、各功能） |
 | `FAQ.md` / `CHANGELOG.md` | 常见问题 / 变更记录 |
+| `docs/KNOWN_ISSUES.md` | **已知问题 / 技术债** 跟踪表（待修 bug、待回填内容、风险项） |
 | `dev-script/` | `deploy.sh`、`package.sh`、`observer_ward.service`、`perf-scan.sh` |
 | `fingerprints/` | **自定义 AI 指纹真源**（`Template` YAML），维护即直接改这里，再 `deploy.sh` 同步 |
 
