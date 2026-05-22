@@ -16,9 +16,9 @@ http:
   path:
   - '{{BaseURL}}/version'
   matchers:
-  - type: word
-    words:
-    - '{"version":"'
+  - type: regex
+    regex:
+    - '\{"version":\s*"'
 - method: GET
   path:
   - '{{BaseURL}}/version'
@@ -26,5 +26,5 @@ http:
   - name: version
     type: regex
     regex:
-    - '{"version":"(\d+(?:\.\d+)+)'
+    - '{"version":\s*"(\d+(?:\.\d+)+)'
     group: 1

@@ -26,5 +26,5 @@ http:
   - name: version
     type: regex
     regex:
-    - '{"version":"(\d+(?:\.\d+)+)"}'
+    - '{"version":\s*"(\d+(?:\.\d+)+)"\s*}'
     group: 1
