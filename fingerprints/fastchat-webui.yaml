@@ -3,13 +3,14 @@ info:
   name: fastchat-webui
   author: watcherlab
   tags: detect,tech,fastchat-webui,ai
+  description: FastChat 的 Web 聊天界面，用于与开放大语言模型对话（lmsys 开源）。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: fastchat-webui
+    product: fastchat
     source: AI-Infra-Guard
-    vendor: lm-sys
+    vendor: lmsys
 http:
 - method: GET
   path:

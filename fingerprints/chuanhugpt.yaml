@@ -1,15 +1,16 @@
 id: chuanhugpt
 info:
-  name: Chuanhugpt
+  name: chuanhugpt
   author: watcherlab
-  tags: detect,tech,Chuanhugpt,ai
+  tags: detect,tech,chuanhugpt,ai
+  description: 川虎 Chat（Chuanhu Chat），为 ChatGPT 等大语言模型提供轻量易用的 Web 图形界面。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: Chuanhugpt
+    product: chuanhugpt
     source: AI-Infra-Guard
-    vendor: Chuanhugpt
+    vendor: gaizhenbiao
 http:
 - method: GET
   path:

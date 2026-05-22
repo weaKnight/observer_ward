@@ -1,15 +1,16 @@
 id: lobechat
 info:
-  name: LobeChat
+  name: lobechat
   author: watcherlab
-  tags: detect,tech,LobeChat,ai
+  tags: detect,tech,lobechat,ai
+  description: LobeChat 开源现代化 AI 对话框架，支持多模型、插件与知识库的自托管 LLM 聊天应用。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: LobeChat
+    product: lobechat
     source: AI-Infra-Guard
-    vendor: LobeChat
+    vendor: lobehub
 http:
 - method: GET
   path:

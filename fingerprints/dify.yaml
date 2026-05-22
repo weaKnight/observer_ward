@@ -3,6 +3,7 @@ info:
   name: dify
   author: watcherlab
   tags: detect,tech,dify,ai
+  description: Dify 开源 LLM 应用开发平台，融合 BaaS 与 LLMOps，支持可视化编排 AI 工作流与 RAG 应用。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info

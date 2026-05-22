@@ -2,12 +2,13 @@ id: n8n
 info:
   name: n8n
   author: watcherlab
-  tags: detect,tech,n8n-io,ai
+  tags: detect,tech,n8n,ai
+  description: n8n 开源工作流自动化平台，支持可视化编排并内置 AI/LLM 节点能力。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: n8n-io
+    product: n8n
     source: AI-Infra-Guard
     vendor: n8n-io
 http:

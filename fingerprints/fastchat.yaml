@@ -2,15 +2,15 @@ id: fastchat
 info:
   name: fastchat
   author: watcherlab
-  tags: detect,tech,fastchat-controller,ai
+  tags: detect,tech,fastchat,ai
   description: 一个开源平台，用于训练、服务和评估大语言模型。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: fastchat-controller
+    product: fastchat
     source: AI-Infra-Guard
-    vendor: lm-sys
+    vendor: lmsys
 http:
 - method: POST
   path:

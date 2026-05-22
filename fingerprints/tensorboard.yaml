@@ -3,6 +3,7 @@ info:
   name: tensorboard
   author: watcherlab
   tags: detect,tech,tensorboard,ai
+  description: TensorBoard 是 TensorFlow 的可视化工具套件，用于查看训练指标、模型计算图与实验数据。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info

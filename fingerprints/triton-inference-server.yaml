@@ -10,7 +10,7 @@ info:
   metadata:
     product: triton-inference-server
     source: AI-Infra-Guard
-    vendor: NVIDIA
+    vendor: nvidia
 http:
 - method: POST
   path:

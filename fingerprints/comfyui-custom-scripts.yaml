@@ -1,14 +1,14 @@
 id: comfyui-custom-scripts
 info:
-  name: ComfyUI-Custom-Scripts
+  name: comfyui-custom-scripts
   author: watcherlab
-  tags: detect,tech,ComfyUI-Custom-Scripts,ai
+  tags: detect,tech,comfyui-custom-scripts,ai
   description: 一个集合，包含自定义脚本和节点，增强ComfyUI的用户界面和功能。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: ComfyUI-Custom-Scripts
+    product: comfyui-custom-scripts
     source: AI-Infra-Guard
     type: plugin
     vendor: comfyui

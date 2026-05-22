@@ -1,6 +1,6 @@
 id: kubepi
 info:
-  name: KubePi
+  name: kubepi
   author: watcherlab
   tags: detect,tech,kubepi,ai
   description: KubePi 是 fit2cloud 开源的 Kubernetes 多集群管理面板，提供可视化集群运维、应用部署与权限管理。

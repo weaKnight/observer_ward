@@ -1,16 +1,16 @@
 id: litellm
 info:
-  name: LiteLLM
+  name: litellm
   author: watcherlab
-  tags: detect,tech,LiteLLM,ai
+  tags: detect,tech,litellm,ai
   description: 一个开源的API代理，支持100多个LLM模型，提供OpenAI兼容格式API。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: LiteLLM
+    product: litellm
     source: AI-Infra-Guard
-    vendor: LiteLLM
+    vendor: berriai
 http:
 - method: GET
   path:

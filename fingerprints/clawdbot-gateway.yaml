@@ -1,15 +1,16 @@
 id: clawdbot-gateway
 info:
-  name: Clawdbot Gateway
+  name: clawdbot-gateway
   author: watcherlab
-  tags: detect,tech,Clawdbot Gateway,ai
+  tags: detect,tech,clawdbot-gateway,ai
+  description: Clawdbot 网关控制台，面向 AI 助手/机器人的网关与可视化控制界面服务。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: Clawdbot Gateway
+    product: clawdbot-gateway
     source: AI-Infra-Guard
-    vendor: Clawdbot Gateway
+    vendor: clawdbot
 http:
 - method: GET
   path:

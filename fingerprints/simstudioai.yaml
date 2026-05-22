@@ -3,6 +3,7 @@ info:
   name: simstudioai
   author: watcherlab
   tags: detect,tech,simstudioai,ai
+  description: Sim 开源 AI agent 工作流构建器，用于可视化搭建与部署智能体工作流。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info

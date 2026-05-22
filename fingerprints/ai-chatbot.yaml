@@ -2,14 +2,15 @@ id: ai-chatbot
 info:
   name: ai-chatbot
   author: watcherlab
-  tags: detect,tech,vercel,ai
+  tags: detect,tech,ai-chatbot,ai
+  description: Vercel 开源的 Next.js AI Chatbot 模板，基于 App Router 与 AI SDK 构建的全功能聊天机器人应用。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: vercel
+    product: ai-chatbot
     source: AI-Infra-Guard
-    vendor: ai-chatbot
+    vendor: vercel
 http:
 - method: GET
   path:

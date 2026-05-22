@@ -1,6 +1,6 @@
 id: openclaw
 info:
-  name: OpenClaw
+  name: openclaw
   author: watcherlab
   tags: detect,tech,openclaw,ai
   description: OpenClaw is a personal AI assistant platform with tool-use, skill management, and gateway service.
@@ -42,13 +42,4 @@ http:
     type: regex
     regex:
     - '"version":\s?"([\d.]+[^"]*)"'
-    group: 1
-- method: GET
-  path:
-  - '{{BaseURL}}/'
-  extractors:
-  - name: version
-    type: regex
-    regex:
-    - assets/index-([A-Za-z0-9_-]{6,})\.js
     group: 1

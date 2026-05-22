@@ -2,12 +2,13 @@ id: feast
 info:
   name: feast
   author: watcherlab
-  tags: detect,tech,feast-webui,ai
+  tags: detect,tech,feast,ai
+  description: Feast 开源特征存储（Feature Store），为机器学习提供特征的注册、存储与在线/离线服务。
   reference:
   - https://github.com/Tencent/AI-Infra-Guard
   severity: info
   metadata:
-    product: feast-webui
+    product: feast
     source: AI-Infra-Guard
     vendor: feast
 http:
