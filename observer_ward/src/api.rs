@@ -1,8 +1,8 @@
+use crate::FingerprintResult;
 use crate::api_fingerprint;
 use crate::cli::{ObserverWardConfig, UnixSocketAddr};
 use crate::helper::Helper;
 use crate::runner::ObserverWardRunner;
-use crate::FingerprintResult;
 use actix_web::{App, HttpResponse, HttpServer, Responder, get, middleware, post, rt, web};
 use actix_web_httpauth::extractors::bearer::BearerAuth;
 use console::Emoji;
@@ -138,7 +138,6 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
     .service(api_fingerprint::update_fingerprint)
     .service(api_fingerprint::delete_fingerprint)
     .service(api_fingerprint::reload_fingerprints)
-    .service(api_fingerprint::import_fingerprints)
     .service(api_fingerprint::upload_fingerprints)
     .service(api_fingerprint::nuclei_scan);
 }

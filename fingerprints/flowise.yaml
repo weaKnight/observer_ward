@@ -1,0 +1,30 @@
+id: flowise
+info:
+  name: flowise
+  author: watcherlab
+  tags: detect,tech,flowise,ai
+  description: Flowise is an open-source low-code platform for building AI agents and LLM-powered chatflows with a visual drag-and-drop interface.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: flowise
+    source: AI-Infra-Guard
+    vendor: flowiseai
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Flowise.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/api/v1/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version"\s*:\s*"(\d+(?:\.\d+)+)"'
+    group: 1

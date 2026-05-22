@@ -1,0 +1,33 @@
+id: mlflow
+info:
+  name: mlflow
+  author: watcherlab
+  tags: detect,tech,mlflow,ai
+  description: MLflow - Machine Learning lifecycle platform for experiment tracking, model management, and deployment.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: mlflow
+    source: AI-Infra-Guard
+    vendor: lfprojects
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - mlflow-ui-container
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>MLflow.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - ^(\d+\.\d+\.\d+.*)$
+    group: 1

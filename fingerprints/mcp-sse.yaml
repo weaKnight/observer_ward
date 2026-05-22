@@ -1,0 +1,21 @@
+id: mcp-sse
+info:
+  name: mcp sse
+  author: watcherlab
+  tags: detect,tech,Anthropic,ai
+  description: Anthropic Context MCP Protocol fingerprinting
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: Anthropic
+    source: AI-Infra-Guard
+    vendor: Anthropic
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/messages/'
+  matchers:
+  - type: word
+    words:
+    - session_id is required

@@ -1,0 +1,21 @@
+id: jupyter-notebook
+info:
+  name: jupyter-notebook
+  author: watcherlab
+  tags: detect,tech,jupyter-notebook,ai
+  description: 为Jupyter网页应用（如Notebook和Lab）提供核心服务和API的后端组件。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: jupyter-notebook
+    source: AI-Infra-Guard
+    vendor: jupyter
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Jupyter Notebook.*?</title>

@@ -1,0 +1,21 @@
+id: jupyterlab
+info:
+  name: jupyterlab
+  author: watcherlab
+  tags: detect,tech,jupyterlab,ai
+  description: 一个基于网页的交互式开发环境，支持创建和共享包含笔记本、代码和数据的计算文档。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: jupyterlab
+    source: AI-Infra-Guard
+    vendor: jupyter
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>JupyterLab.*?</title>

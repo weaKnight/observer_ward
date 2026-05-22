@@ -1,0 +1,23 @@
+id: huggingface-tgi
+info:
+  name: huggingface-tgi
+  author: watcherlab
+  tags: detect,tech,text-generation-inference,ai
+  description: Hugging Face Text Generation Inference 服务，用于高性能部署大语言模型。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: text-generation-inference
+    source: AI-Infra-Guard
+    vendor: huggingface
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/info'
+  matchers:
+  - type: word
+    words:
+    - '"model_id":'
+    - '"model_pipeline_tag":'
+    condition: and

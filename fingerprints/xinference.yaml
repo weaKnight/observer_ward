@@ -1,0 +1,30 @@
+id: xinference
+info:
+  name: Xinference
+  author: watcherlab
+  tags: detect,tech,inference,ai
+  description: Xorbits Inference (Xinference) is an open-source platform to streamline the operation and integration of a wide array of AI models. With Xinference, you’re empowered to run inference using any open-source LLMs, embedding models, and multimodal models either in the cloud or on your own premises, and create robust AI-driven applications.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: inference
+    source: AI-Infra-Guard
+    vendor: xorbitsai
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/ui/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Xinference.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/v1/cluster/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version":"(.*?)"}'
+    group: 1

@@ -205,10 +205,30 @@ gh pr create --base main --title "chore: sync with upstream $(date +%Y-%m-%d)" -
 | `PUT /v1/fingerprints/{id}` | 更新自定义指纹 |
 | `DELETE /v1/fingerprints/{id}` | 删除自定义指纹 |
 | `POST /v1/fingerprints/reload` | 重建 ClusterType |
+| `POST /v1/fingerprints/upload` | 上传原生 `Template` YAML（支持多文档） |
 | `POST /v1/scan/nuclei` | 基于指纹触发 nuclei 定向扫描 |
 
-自定义指纹文件存放在 `<config_dir>/custom_fingerprints/<id>.yaml`，内置指纹仍来自
+运行时自定义指纹存放在 `<config_dir>/custom_fingerprints/<id>.yaml`，内置指纹来自
 `web_fingerprint_v4.json` / `service_fingerprint_v4.json`。
+
+## 7.1 自定义 AI 指纹维护流程
+
+自定义 AI 指纹的**真源是仓库 `fingerprints/` 目录**（observer_ward `Template` 格式，
+每文件一个指纹）。维护即直接编辑这些 YAML：
+
+```bash
+# 1. 改/增 fingerprints/<id>.yaml（Template 格式：info.tags 带 ai、metadata.vendor/product 等）
+# 2. 重新部署：deploy.sh 把 fingerprints/ 同步到 <config_dir>/custom_fingerprints/，
+#    并自动从内置 JSON 剔除与之同名的 id（prune_builtin_custom_collisions）
+sudo ./dev-script/deploy.sh
+```
+
+写指纹可参照官方 [FingerprintHub](https://github.com/0x727/FingerprintHub) 的规则格式
+（matchers/extractors、metadata 的 vendor/product 用于 CPE→CVE 关联）。
+
+> 历史：这些指纹早期由腾讯 AI-Infra-Guard(AIG) 快照经 `--import-aig` 转换而来；现已
+> 固化为仓库内原生 `Template`，AIG 转换链路（`aig.rs` / `--import-aig` / `/v1/fingerprints/import`
+> 端点）已整体移除，不再参与部署。
 
 ## 8. 故障排查与回滚
 

@@ -1,0 +1,23 @@
+id: clawdbot-gateway
+info:
+  name: Clawdbot Gateway
+  author: watcherlab
+  tags: detect,tech,Clawdbot Gateway,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: Clawdbot Gateway
+    source: AI-Infra-Guard
+    vendor: Clawdbot Gateway
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - <clawdbot-app></clawdbot-app>
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Clawdbot Control.*?</title>

@@ -1,0 +1,20 @@
+id: chuanhugpt
+info:
+  name: Chuanhugpt
+  author: watcherlab
+  tags: detect,tech,Chuanhugpt,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: Chuanhugpt
+    source: AI-Infra-Guard
+    vendor: Chuanhugpt
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - <meta name="application-name" content="Chuanhu Chat">

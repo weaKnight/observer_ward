@@ -1,0 +1,21 @@
+id: langchain
+info:
+  name: langchain
+  author: watcherlab
+  tags: detect,tech,langchain,ai
+  description: 一个灵活的开源框架，用于构建利用大语言模型与外部数据源的应用。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: langchain
+    source: AI-Infra-Guard
+    vendor: langchain
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Chat LangChain.*?</title>

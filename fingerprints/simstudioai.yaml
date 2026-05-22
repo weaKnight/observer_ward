@@ -1,0 +1,20 @@
+id: simstudioai
+info:
+  name: simstudioai
+  author: watcherlab
+  tags: detect,tech,simstudioai,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: simstudioai
+    source: AI-Infra-Guard
+    vendor: simstudioai
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - Sim is an open-source AI agent workflow builder

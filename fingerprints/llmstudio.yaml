@@ -1,0 +1,47 @@
+id: llmstudio
+info:
+  name: llmstudio
+  author: watcherlab
+  tags: detect,tech,lmstudio,ai
+  description: LM Studio 本地大模型推理桌面应用暴露的 OpenAI 兼容 API 服务。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: lmstudio
+    source: AI-Infra-Guard
+    vendor: lmstudio
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/zuqu3'
+  matchers-condition: and
+  matchers:
+  - type: word
+    words:
+    - Unexpected endpoint or method. (GET /zuqu3)
+  - type: word
+    words:
+    - 'x-powered-by: Express'
+    part: header
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers-condition: and
+  matchers:
+  - type: word
+    words:
+    - An LM Studio API token is required
+  - type: word
+    words:
+    - 'x-powered-by: Express'
+    part: header
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - v(\d+\.\d+\.?\d*)
+    group: 1

@@ -1,0 +1,21 @@
+id: localai
+info:
+  name: localai
+  author: watcherlab
+  tags: detect,tech,localai,ai
+  description: 本地化 OpenAI 兼容 API 服务，支持多种开源模型与本地推理后端。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: localai
+    source: AI-Infra-Guard
+    vendor: mudler
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/metrics'
+  matchers:
+  - type: word
+    words:
+    - localai_

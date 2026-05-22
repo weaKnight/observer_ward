@@ -1,0 +1,31 @@
+id: langfuse
+info:
+  name: langfuse
+  author: watcherlab
+  tags: detect,tech,langfuse,ai
+  description: 一个开源的可观测性和分析平台，专为由大型语言模型（LLM）驱动的应用而设计。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: langfuse
+    source: AI-Infra-Guard
+    vendor: langfuse
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - alt="Langfuse Icon"
+    - data-sentry-component="LangfuseIcon"
+- method: GET
+  path:
+  - '{{BaseURL}}/api/trpc/public.checkUpdate'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"currentVersion":"v(\d+\.\d+\.\d+)"'
+    group: 1

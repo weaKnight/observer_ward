@@ -1,0 +1,21 @@
+id: ragflow
+info:
+  name: ragflow
+  author: watcherlab
+  tags: detect,tech,ragflow,ai
+  description: 一个开源RAG引擎，通过深度文档理解增强AI能力，提供准确的、引用支持的回答。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: ragflow
+    source: AI-Infra-Guard
+    vendor: ragflow
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>RAGFlow.*?</title>

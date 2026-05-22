@@ -1,0 +1,24 @@
+id: feast
+info:
+  name: feast
+  author: watcherlab
+  tags: detect,tech,feast-webui,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: feast-webui
+    source: AI-Infra-Guard
+    vendor: feast
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers-condition: and
+  matchers:
+  - type: word
+    words:
+    - /feast-favicon-300x300.png
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Feast Feature Store.*?</title>

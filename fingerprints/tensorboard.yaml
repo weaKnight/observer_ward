@@ -1,0 +1,20 @@
+id: tensorboard
+info:
+  name: tensorboard
+  author: watcherlab
+  tags: detect,tech,tensorboard,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: tensorboard
+    source: AI-Infra-Guard
+    vendor: tensorboard
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - title>TensorBoard</title

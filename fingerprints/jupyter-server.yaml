@@ -1,0 +1,30 @@
+id: jupyter-server
+info:
+  name: jupyter-server
+  author: watcherlab
+  tags: detect,tech,jupyter-server,ai
+  description: 为Jupyter网页应用（如Notebook和Lab）提供核心服务和API的后端组件。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: jupyter-server
+    source: AI-Infra-Guard
+    vendor: jupyter
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Jupyter Server.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/tree'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"appVersion":"(\d+\.\d+\.?\d*)"'
+    group: 1

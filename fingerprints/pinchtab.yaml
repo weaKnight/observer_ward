@@ -1,0 +1,31 @@
+id: pinchtab
+info:
+  name: pinchtab
+  author: watcherlab
+  tags: detect,tech,pinchtab,ai
+  description: PinchTab is a standalone HTTP server that gives AI agents direct control over a Chrome browser via a REST API and built-in web dashboard.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: pinchtab
+    source: AI-Infra-Guard
+    vendor: pinchtab
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/instances'
+  matchers:
+  - type: word
+    words:
+    - 'WWW-Authenticate: Bearer realm="pinchtab"'
+    part: header
+- method: GET
+  path:
+  - '{{BaseURL}}/health'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version":"([^"]+)"'
+    group: 1

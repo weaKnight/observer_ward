@@ -1,0 +1,21 @@
+id: llamafactory
+info:
+  name: llamafactory
+  author: watcherlab
+  tags: detect,tech,llamafactory,ai
+  description: 一个统一框架，用于高效微调100多个大语言模型和视觉语言模型，提供LLaMA Board网页界面。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: llamafactory
+    source: AI-Infra-Guard
+    vendor: llama-factory
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - title":="LLaMA Board

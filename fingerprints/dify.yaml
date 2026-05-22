@@ -1,0 +1,37 @@
+id: dify
+info:
+  name: dify
+  author: watcherlab
+  tags: detect,tech,dify,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: dify
+    source: AI-Infra-Guard
+    vendor: langgenius
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - '"public-edition":"SELF_HOSTED"'
+    - data-marketplace-api-prefix="https://marketplace.dify.ai
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Dify.*?</title>
+  - type: favicon
+    hash:
+    - '97378986'
+- method: GET
+  path:
+  - '{{BaseURL}}/console/api/version'
+  extractors:
+  - name: version
+    part: header
+    type: regex
+    regex:
+    - x-version:\s*(\d+(?:\.\d+)+)
+    group: 1

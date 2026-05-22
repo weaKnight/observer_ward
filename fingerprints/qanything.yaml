@@ -1,0 +1,28 @@
+id: qanything
+info:
+  name: qanything
+  author: watcherlab
+  tags: detect,tech,qanything,ai
+  description: 网易有道开发的开源企业级本地知识库问答系统，支持多种数据格式和数据库的本地查询。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: qanything
+    source: AI-Infra-Guard
+    vendor: netease-youdao
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/qanything'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>QAnything.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Application QAnything cannot handle your request.*?</title>

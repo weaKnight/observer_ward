@@ -1,0 +1,21 @@
+id: pyload-ng
+info:
+  name: pyload-ng
+  author: watcherlab
+  tags: detect,tech,pyload,ai
+  description: 一个用Python编写的免费开源下载管理器，提供基于网页的界面管理跨平台下载。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: pyload
+    source: AI-Infra-Guard
+    vendor: pyload
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Login - pyLoad.*?</title>

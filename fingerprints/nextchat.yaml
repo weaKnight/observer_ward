@@ -1,0 +1,20 @@
+id: nextchat
+info:
+  name: nextchat
+  author: watcherlab
+  tags: detect,tech,nextchat,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: nextchat
+    source: AI-Infra-Guard
+    vendor: nextchat
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>NextChat.*?</title>

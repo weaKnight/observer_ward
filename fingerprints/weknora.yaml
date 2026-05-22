@@ -1,0 +1,24 @@
+id: weknora
+info:
+  name: weknora
+  author: watcherlab
+  tags: detect,tech,weknora,ai
+  description: WeKnora是腾讯开源的基于大语言模型的文档深度理解与语义检索框架，提供Web服务接口，支持文档导入、语义搜索和MCP配置。
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: weknora
+    source: AI-Infra-Guard
+    vendor: tencent
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: word
+    words:
+    - weknora
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>WeKnora.*?</title>

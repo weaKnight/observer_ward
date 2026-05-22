@@ -1,0 +1,20 @@
+id: lobechat
+info:
+  name: LobeChat
+  author: watcherlab
+  tags: detect,tech,LobeChat,ai
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: LobeChat
+    source: AI-Infra-Guard
+    vendor: LobeChat
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>LobeChat.*?</title>

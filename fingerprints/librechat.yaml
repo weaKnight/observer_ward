@@ -1,0 +1,30 @@
+id: librechat
+info:
+  name: librechat
+  author: watcherlab
+  tags: detect,tech,librechat,ai
+  description: LibreChat is an open-source AI chat platform supporting multiple AI providers, with customizable UI and multi-user support.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: librechat
+    source: AI-Infra-Guard
+    vendor: librechat
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>LibreChat.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/api/version'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version"\s*:\s*"(\d+\.\d+\.?\d*?)"'
+    group: 1

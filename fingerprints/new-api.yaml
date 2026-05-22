@@ -1,0 +1,37 @@
+id: new-api
+info:
+  name: new-api
+  author: watcherlab
+  tags: detect,tech,new-api,ai
+  description: |
+    New API is a unified AI model hub and LLM gateway supporting aggregation and distribution of
+    100+ LLM providers. It converts various LLMs into OpenAI/Claude/Gemini compatible formats
+    and provides centralized model management for personal and enterprise use.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: new-api
+    source: AI-Infra-Guard
+    vendor: quantumnous
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers-condition: and
+  matchers:
+  - type: word
+    words:
+    - content="new-api"
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>New API.*?</title>
+- method: GET
+  path:
+  - '{{BaseURL}}/api/status'
+  extractors:
+  - name: version
+    type: regex
+    regex:
+    - '"version"\s*:\s*"(v[0-9]+\.[0-9]+\.[0-9]+[^"]*)"'
+    group: 1

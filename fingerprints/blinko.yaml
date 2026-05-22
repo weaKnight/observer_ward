@@ -1,0 +1,21 @@
+id: blinko
+info:
+  name: blinko
+  author: watcherlab
+  tags: detect,tech,blinko,ai
+  description: Blinko is an open-source AI-powered note-taking application with MCP (Model Context Protocol) integration support.
+  reference:
+  - https://github.com/Tencent/AI-Infra-Guard
+  severity: info
+  metadata:
+    product: blinko
+    source: AI-Infra-Guard
+    vendor: blinkospace
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers:
+  - type: regex
+    regex:
+    - (?mi)<title[^>]*>Blinko.*?</title>
